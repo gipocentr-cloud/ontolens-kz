@@ -19,14 +19,15 @@ import { makeT, pickLang, plural } from './ui/i18n.js';
 import { mergeReviews, makeSyncQueue } from './platform.js';
 import { makeCorpusUI, splitCorpusFiles, corpusForViewer, corpusViewerFiles } from './ui/corpus-ui.js';
 import { makeTermUI, TERM_VIEWS } from './ui/term-ui.js';
+import { docxToParagraphs } from './term/extract.js';
 import { corpusProfile } from './corpus/glossary.js';
 import {
   fsSupported, scanVault, versionFiles, readReviewFiles, writeText, makeFileWorkStore, kvGet, kvSet, permission,
-  readTermWork, writeTermWork, readProposalFiles, copyVersion, nextVersionName,
+  readTermWork, writeTermWork, readProposalFiles, copyVersion, nextVersionName, listSourceFiles, readSourceLines, writeSourceFile,
   treeFromFileList, readText, WORK_DIR, DIRECTION_PREFIX,
 } from './core/vault.js';
 
-const VERSION = '3.2.0 · 261201';
+const VERSION = '3.2.1 · 261201';
 
 // --------------------------------------------------------------------------
 //  Мини-DOM
@@ -2483,13 +2484,16 @@ function makeTermStore(hash) {
   };
 }
 
-const termUI = makeTermUI({ h, S, render: () => render(), toast: (...a) => toast(...a), download: (...a) => download(...a), csv, dateSlug, modal,
+const termDeps = { h, S, render: () => render(), toast: (...a) => toast(...a), download: (...a) => download(...a), csv, dateSlug, modal,
   makeStore: makeTermStore,
   who: () => S.review.expert || loadPref('expert', '') || 'редактор',
   title: () => (S.vault.current ? `${S.vault.current.dir.label} · ${S.vault.current.ver.name}` : (S.files[0] || 'корпус')),
   versionName: () => (S.vault.current ? S.vault.current.ver.name : ''),
   inVault: () => !!(S.vault.current && !S.vault.readOnly),
   readProposalFiles: () => (S.vault.current ? readProposalFiles(S.vault.current.ver) : Promise.resolve([])),
+  listSourceFiles: () => (S.vault.current ? listSourceFiles(S.vault.current.dir, S.vault.current.ver) : Promise.resolve([])),
+  readSourceLines: (file) => (S.vault.current ? readSourceLines(S.vault.current.dir, S.vault.current.ver, file, docxToParagraphs) : Promise.resolve(null)),
+  writeSourceFile: null,
   saveProposalFile: async (name, text) => {
     if (!S.vault.current || S.vault.readOnly) return false;
     await writeText(S.vault.current.ver.handle, `${WORK_DIR}/proposals/${name}`, text);
@@ -2511,7 +2515,10 @@ const termUI = makeTermUI({ h, S, render: () => render(), toast: (...a) => toast
     await openVaultVersion(dir, ver, 'corpus');
     return name;
   },
-});
+};
+// запись в «Источник» — только когда открыта версия из хранилища на запись
+Object.defineProperty(termDeps, 'writeSourceFile', { get: () => (S.vault.current && !S.vault.readOnly ? (name, bytes) => writeSourceFile(S.vault.current.ver, name, bytes) : null) });
+const termUI = makeTermUI(termDeps);
 
 /** Строка оценки коллеги (та же разметка, что у импортированных файлов). */
 function otherRow(name, it) {

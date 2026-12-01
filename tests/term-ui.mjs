@@ -66,6 +66,16 @@ await rankIn.fill('2'); await rankIn.press('Tab'); await page.waitForTimeout(600
 ok('ранг документа правится и пишется в журнал', /ранг/.test(await page.evaluate(() => JSON.stringify(JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('ontolens.term.')))).journal.map((r) => r.label)))));
 await page.keyboard.press('Control+z');
 
+// текст документа (3.2.1): DOCX вне хранилища — разбор в браузере
+{
+  const row = page.locator('.tw-docs tbody tr').filter({ has: page.locator('td:first-child b', { hasText: /^ТКН РК ТИМСО/ }) }).first();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), row.locator('select[aria-label^="Файл текста"]').selectOption('__upload')]);
+  await chooser.setFiles('/mnt/user-data/uploads/30051a5f-TKN_RK_TIMSO.docx');
+  await page.waitForFunction(() => /\d+ абз\./.test(document.querySelector('.tw-docs').innerText), null, { timeout: 15000 }).catch(() => {});
+  ok('3.2.1: DOCX загружен и разобран в браузере', /\d{3,} абз\./.test(await row.innerText()), await row.innerText());
+  await axe('Документы с текстом');
+}
+
 // ================================================================ реестр
 await tab('Реестр').click();
 await page.waitForSelector('.tw-regtable');
@@ -96,6 +106,14 @@ await page.keyboard.press('k');
 ok('J / K — по строкам', sel0 !== sel1 && (await page.locator('.tw-row.sel .nm').innerText()) === sel0, { sel0, sel1 });
 await axe('Реестр');
 await page.screenshot({ path: join(OUT, '91-term-registry.png') });
+
+// употребление термина в тексте
+await page.locator('.tw-filters input[type=search]').fill('информационная модель');
+await page.waitForTimeout(400);
+await page.locator('.tw-cardtabs button', { hasText: 'Употребление' }).click();
+ok('3.2.1: «Употребление» — термин найден в тексте с фрагментами', /«информационная модель» — [1-9]\d*/.test(await page.locator('.tw-usage').innerText()) && /ТКН РК ТИМСО/.test(await page.locator('.tw-usage').innerText()));
+await axe('Карточка: употребление');
+await page.getByRole('button', { name: 'Сбросить' }).click();
 
 // ================================================================ проверка → Д3 → объединение → решение
 await tab('Проверка').click();

@@ -2,7 +2,7 @@
  * Предложения модели (ТЗ 3.2, разделы 5.3, 8.3, 8.4): формат ontolens-proposals/1, проверка, применение.
  *
  * Файл: {format, run: {id, task, model, started, note}, items: [{id, kind, …}]}
- * Виды: document, definition, domain, scheme, merge, split, problem, decision.
+ * Виды: document, docfile, definition, domain, scheme, merge, split, problem, decision.
  * Модель только предлагает: применение — правки состояния, которые делает человек.
  */
 import { termKey, foldText } from '../corpus/normalize.js';
@@ -11,7 +11,7 @@ import { findConcept, findDoc } from './build.js';
 import { PROBLEM_TITLES } from './problems.js';
 
 export const KIND_RU = {
-  document: 'Реквизиты документа', definition: 'Определение из документа', domain: 'Домен понятия', scheme: 'Схема доменов',
+  document: 'Реквизиты документа', docfile: 'Текст документа (файл)', definition: 'Определение из документа', domain: 'Домен понятия', scheme: 'Схема доменов',
   merge: 'Объединить понятия', split: 'Разделить понятие', problem: 'Замечание', decision: 'Решение по понятию',
 };
 export const CONF_RU = { high: 'высокая', medium: 'средняя', low: 'низкая' };
@@ -32,7 +32,7 @@ export function parseRunFile(text, fileName) {
 /** Подпись содержания — чтобы не принимать и не предлагать повторно то же самое. */
 export function signature(it) {
   const p = { ...it };
-  for (const k of ['id', 'confidence', 'basis', 'note', 'quote']) delete p[k];
+  for (const k of ['id', 'confidence', 'basis', 'note', 'quote', 'check_errors']) delete p[k];
   const norm = (v) => (typeof v === 'string' ? foldText(v) : Array.isArray(v) ? v.map(norm) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, norm(v[k])])) : v);
   return JSON.stringify(norm(p));
 }
@@ -59,6 +59,13 @@ export function checkItem(it, ctx) {
     case 'document': {
       if (!(it.code || '').trim()) err.push('Нет обозначения документа.');
       else if (findDoc(idx, it.code)) err.push(`Документ «${it.code}» уже есть в корпусе.`);
+      break;
+    }
+    case 'docfile': {
+      const doc = findDoc(idx, it.doc);
+      if (!doc) err.push(`Нет документа «${it.doc || '—'}» в корпусе.`);
+      if (!(it.file || '').trim()) err.push('Не указан файл.');
+      if (ctx.sourceFiles && it.file && !ctx.sourceFiles.has(it.file)) err.push(`Файла «${it.file}» нет в папке «Источник».`);
       break;
     }
     case 'definition': {
@@ -147,7 +154,12 @@ export function applyEdits(it, ctx) {
       const rank = Number(it.rank) || dr.rank;
       const id = 'D_' + idPart(it.code, 40);
       edits.push({ path: ['added', 'docs', id], now: { id, code: it.code, title: it.title || it.code, kind: it.kind_doc || dr.kind, status: normStatus(it.status),
-        year: Number(it.year) || null, replaces: it.replaces || '', rank, rankFromDefault: !Number(it.rank), force: rank <= 5 ? 'обязательный' : 'добровольный', fromRun: ctx.runId } });
+        year: Number(it.year) || null, replaces: it.replaces || '', rank, rankFromDefault: !Number(it.rank), force: rank <= 5 ? 'обязательный' : 'добровольный', fromRun: ctx.runId, file: it.file || '' } });
+      break;
+    }
+    case 'docfile': {
+      const doc = findDoc(idx, it.doc);
+      edits.push({ path: ['docs', doc.id], now: { ...(st.docs[doc.id] || {}), file: it.file } });
       break;
     }
     case 'definition': {

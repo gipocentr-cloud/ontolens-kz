@@ -228,6 +228,44 @@ export async function writeTermWork(ver, state, journal) {
   await writeText(ver.handle, `${WORK_DIR}/journal.jsonl`, journal.map((r) => JSON.stringify(r)).join('\n') + (journal.length ? '\n' : ''));
 }
 
+// ------------------------------------------------------------------ тексты документов (ТЗ 3.2.1)
+const SOURCE_DIR = 'Источник';
+/** Файлы-источники: «Источник» версии и направления. file — путь относительно папки версии. */
+export async function listSourceFiles(dir, ver) {
+  const out = [];
+  for (const [h, rel] of [[ver.handle, SOURCE_DIR], [dir.handle, '../' + SOURCE_DIR]]) {
+    const sd = await subdir(h, SOURCE_DIR);
+    if (!sd) continue;
+    for (const e of await list(sd)) if (e.kind === 'file' && /\.(docx|pdf|txt|md)$/i.test(e.name) && !/\.(docx|pdf)\.txt$/i.test(e.name)) out.push({ file: `${rel}/${e.name}`, name: e.name, dirHandle: sd });
+  }
+  return out;
+}
+
+/** Строки текста файла-источника: кэш <файл>.txt (его пишет MCP-сервер) или DOCX, разобранный в браузере. */
+export async function readSourceLines(dir, ver, file, docxToParagraphs) {
+  const f = (await listSourceFiles(dir, ver)).find((x) => x.file === file);
+  if (!f) throw new Error(`файл ${file} не найден в «${SOURCE_DIR}»`);
+  if (/\.(txt|md)$/i.test(f.name)) return (await readText(f.dirHandle, f.name) || '').split(/\r?\n/).filter((x) => x.trim());
+  const cached = await readText(f.dirHandle, f.name + '.txt');
+  if (cached != null) return cached.split(/\r?\n/).filter((x) => x.trim());
+  if (/\.docx$/i.test(f.name)) {
+    const fh = await f.dirHandle.getFileHandle(f.name);
+    const lines = docxToParagraphs(new Uint8Array(await (await fh.getFile()).arrayBuffer()));
+    try { const w = await (await f.dirHandle.getFileHandle(f.name + '.txt', { create: true })).createWritable(); await w.write(lines.join('\n')); await w.close(); } catch (e) { /* только чтение */ }
+    return lines;
+  }
+  throw new Error('текст PDF извлекает MCP-сервер OntoLens (add_document); в браузере — только DOCX');
+}
+
+/** Положить файл в «Источник» версии. */
+export async function writeSourceFile(ver, name, bytes) {
+  const sd = await ver.handle.getDirectoryHandle(SOURCE_DIR, { create: true });
+  const w = await (await sd.getFileHandle(name, { create: true })).createWritable();
+  await w.write(bytes);
+  await w.close();
+  return `${SOURCE_DIR}/${name}`;
+}
+
 /** Файлы предложений модели: work\proposals\*.json. */
 export async function readProposalFiles(ver) {
   const wd = await subdir(ver.handle, WORK_DIR);

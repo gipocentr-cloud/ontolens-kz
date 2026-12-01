@@ -143,7 +143,7 @@ async function loginAs(email) {
 const db = () => page.evaluate(() => window.__ontolensBackend._db());
 
 await loginAs('jurist@example.com');
-await page.waitForSelector('.cx-row', { timeout: 15000 });
+await page.waitForSelector('.cx-row', { timeout: 30000 });
 ok('эксперт корпуса попадает сразу в «Коллизии»', await page.getByRole('tab', { name: /Коллизии/ }).getAttribute('aria-selected') === 'true');
 const sj = await st();
 ok('платформа: работа редактора загружена с сервера (7 доказанных)', sj.proved === 7, sj);

@@ -25,7 +25,8 @@
 
 | kind | Поля | Что делает при принятии |
 |---|---|---|
-| `document` | `code`, `title`, `status`, `year`, `rank`, `kind_doc`, `replaces` | добавляет документ в реестр |
+| `document` | `code`, `title`, `status`, `year`, `rank`, `kind_doc`, `replaces`, `file` | добавляет документ в реестр (с файлом текста) |
+| `docfile` | `doc`, `file` | привязывает файл текста из «Источник» к документу корпуса |
 | `definition` | `doc`, `clause`, `term_ru`, `def_ru`, `term_kk`, `def_kk`, `term_en`, `def_en`, `quote`, `note` | добавляет определение. Массово — только после выборочной проверки по документу |
 | `domain` | `concept`, `domain`, `extra: []` | назначает домен понятию |
 | `scheme` | `items: [{code, title, parent}]`, `mapping: {старый: новый или [новые]}` | заменяет схему доменов (новая версия) |

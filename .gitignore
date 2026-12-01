@@ -3,3 +3,4 @@ tests/out/
 __pycache__/
 *.tmp.mjs
 data/*.reviewed.*
+mcp-dist/

@@ -10,6 +10,7 @@
  * Запуск: node tests/vault.mjs <папка-хранилища-с-реальными-пакетами>
  */
 import pw from '/home/claude/.npm-global/lib/node_modules/playwright/index.js';
+import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { readFileSync, readdirSync, statSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -23,7 +24,7 @@ const ok = (name, cond, extra) => { R.checks.push({ name, ok: !!cond, ...(extra 
 
 // ---- манифест файлов хранилища (без zip и docx — они не нужны приложению)
 const files = [];
-(function walk(d) { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (!/\.(zip|docx)$/i.test(n)) files.push(relative(VAULT_SRC, p).split('\\').join('/')); } })(VAULT_SRC);
+(function walk(d) { for (const n of readdirSync(d)) { const p = join(d, n); if (statSync(p).isDirectory()) walk(p); else if (!/\.zip$/i.test(n) && !(/\.docx$/i.test(n) && !/Источник/.test(p))) files.push(relative(VAULT_SRC, p).split('\\').join('/')); } })(VAULT_SRC);
 
 const server = http.createServer((req, res) => {
   const u = decodeURIComponent(req.url.split('?')[0]);
@@ -235,6 +236,23 @@ const jl = await readWork('261116-TimsoOnt-KZ-v0.2.1', 'journal.jsonl');
 const domJson = await readWork('261116-TimsoOnt-KZ-v0.2.1', 'domains.json');
 ok('терминология: состояние в work/decisions.json и domains.json', /"confirmed": true/.test(decJson) && /D05/.test(domJson) && /геотехника/.test(domJson), decJson.slice(0, 200));
 ok('терминология: журнал в work/journal.jsonl по строке на событие', jl.trim().split('\n').length === 1 && /doc.confirm/.test(jl), jl.slice(0, 200));
+// 10б. 3.2.1: текст документа из «Источник», употребление, предложения MCP-сервера из work\proposals\
+if (existsSync(join(VAULT_SRC, 'OntoLensF_TIMSO/261116-TimsoOnt-KZ-v0.2.1/Источник'))) {
+  const row = page.locator('.tw-docs tbody tr').filter({ has: page.locator('td:first-child b', { hasText: /^TKN$/ }) }).first();
+  await row.locator('select[aria-label^="Файл текста"]').selectOption('Источник/TKN_RK_TIMSO.docx');
+  await page.waitForFunction(() => [...document.querySelectorAll('.tw-docs tbody tr')].some((tr) => tr.querySelector('td b') && tr.querySelector('td b').innerText === 'TKN' && /\d+ абз\./.test(tr.innerText)), null, { timeout: 30000 }).catch(() => {});
+  ok('3.2.1: файл из «Источник» привязан, текст прочитан', /\d+ абз\./.test(await row.innerText()), await row.innerText());
+  await page.getByRole('tab', { name: 'Реестр' }).click();
+  await page.locator('.tw-filters input[type=search]').fill('актив');
+  await page.waitForTimeout(500);
+  await page.locator('.tw-cardtabs button', { hasText: 'Употребление' }).click();
+  ok('3.2.1: вкладка «Употребление»: термин найден в тексте ТКН', /«[^»]*[Аа]ктив[^»]*» — [1-9]\d*/.test(await page.locator(".tw-usage").innerText()) && /\nTKN\t\d+/.test(await page.locator('.tw-usage').innerText()), (await page.locator('.tw-usage').innerText()).slice(0, 900) + " | sel: " + await page.locator(".tw-cardhead h2").innerText());
+  await page.getByRole('button', { name: 'Сбросить' }).click();
+  await page.getByRole('tab', { name: /^Предложения/ }).click();
+  ok('3.2.1: запуск MCP-сервера из work\\proposals\\ виден в приложении', await page.locator('.tw-run').count() >= 1 && /run-\d{6}-1/.test(await page.locator('.tw-run').first().innerText()), await page.locator('.tw-runs').innerText().catch(() => ''));
+  ok('3.2.1: проверки сервера и приложения совпадают — выдуманное определение не прошло', /Не прошли проверку/.test(await page.locator('.tw-runview').innerText()));
+  await page.getByRole('tab', { name: 'Сводка' }).click();
+}
 // снимок прежней папки до фиксации
 const snapDir = (ver) => page.evaluate(async (ver) => {
   const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('OntoLens_Files');

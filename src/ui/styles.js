@@ -634,6 +634,10 @@ details.note ul{margin:6px 0 0;padding-left:18px}
 .tw-dnode[aria-pressed="true"]{background:var(--white);box-shadow:inset 3px 0 0 var(--accent)}
 .tw-dnode.warn span:first-child{color:#8A2E26;font-weight:700}
 .tw-matrix{margin-top:8px}
+.tw-textcell{display:flex;flex-direction:column;gap:3px;align-items:flex-start}
+.tw-textcell select{font-size:12px;max-width:200px}
+.tw-usage{display:flex;flex-direction:column;gap:10px;font-size:13px}
+.tw-usage h3{margin:0;font-size:13.5px}
 .tw-passes{background:var(--white);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12.5px;display:flex;flex-direction:column;gap:4px}
 .tw-plistmini{display:flex;flex-direction:column;gap:2px}
 .tw-pmini{border:0;background:none;text-align:left;padding:5px 6px;border-radius:5px;font-size:12.5px;color:var(--ink);line-height:1.35}

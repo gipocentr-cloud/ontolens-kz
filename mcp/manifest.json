@@ -1,0 +1,54 @@
+{
+  "manifest_version": "0.3",
+  "name": "ontolens",
+  "display_name": "OntoLens — терминология нормативов",
+  "version": "3.2.1",
+  "description": "Терминологическая работа по нормативным документам в хранилище моделей OntoLens: Claude читает корпус и тексты документов и записывает предложения; принимает их редактор в приложении OntoLens.",
+  "long_description": "Сервер работает над папкой хранилища (OntoLens_Files). Читает корпус версии (corpus\\*.csv), работу редактора (work\\domains.json, decisions.json), тексты документов из папок «Источник» (DOCX, PDF с текстовым слоем, TXT). Пишет только предложения (work\\proposals\\run-ГГММДД-N.json) и извлечённый текст (<файл>.txt). Принять предложение, изменить принятое решение, удалить что-либо или зафиксировать версию сервер не может. Документы с отметкой «не отправлять в модель» модели не отдаются.",
+  "author": { "name": "OntoLens-KZ" },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.mjs"],
+      "env": { "ONTOLENS_VAULT": "${user_config.vault}" }
+    }
+  },
+  "user_config": {
+    "vault": {
+      "type": "directory",
+      "title": "Папка хранилища OntoLens",
+      "description": "Корневая папка хранилища моделей, внутри — папки OntoLensF_<направление>",
+      "required": true,
+      "default": "D:\\Prog\\OntoLens_Files"
+    }
+  },
+  "tools": [
+    { "name": "list_corpora", "description": "Корпуса в хранилище" },
+    { "name": "corpus_summary", "description": "Сводка корпуса: шаги, объём, схема доменов" },
+    { "name": "list_documents", "description": "Документы корпуса и файлы в «Источник»" },
+    { "name": "get_document_text", "description": "Текст документа (кроме «не отправлять в модель»)" },
+    { "name": "list_concepts", "description": "Понятия с фильтрами" },
+    { "name": "get_concept", "description": "Понятие полностью" },
+    { "name": "find_occurrences", "description": "Употребление термина в текстах" },
+    { "name": "list_problems", "description": "Найденные проблемы" },
+    { "name": "get_queue", "description": "Что ждёт предложений" },
+    { "name": "list_rejections", "description": "Отклонённые предложения" },
+    { "name": "start_run", "description": "Начать запуск предложений" },
+    { "name": "finish_run", "description": "Завершить запуск" },
+    { "name": "add_document", "description": "Добавить документ из «Источник»" },
+    { "name": "propose_definitions", "description": "Предложить определения" },
+    { "name": "propose_domain_scheme", "description": "Предложить схему доменов" },
+    { "name": "propose_domain", "description": "Предложить домены понятий" },
+    { "name": "propose_merge", "description": "Предложить объединение понятий" },
+    { "name": "propose_split", "description": "Предложить разделение понятия" },
+    { "name": "flag_problem", "description": "Отметить проблему" },
+    { "name": "propose_decision", "description": "Предложить решение по понятию" }
+  ],
+  "compatibility": {
+    "platforms": ["win32", "darwin", "linux"],
+    "runtimes": { "node": ">=18.0.0" }
+  },
+  "license": "UNLICENSED"
+}

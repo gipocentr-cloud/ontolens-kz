@@ -1,6 +1,6 @@
 {
   "name": "ontolens",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "description": "OntoLens — визуализатор прикладных онтологий для экспертной валидации",
   "scripts": {
     "data": "python3 build/make_demo_data.py && python3 build/make_stress.py",
@@ -9,16 +9,23 @@
     "protocol": "python3 build/make_protocol.py",
     "all": "npm run data && npm run build && npm run test && npm run protocol",
     "test:platform": "node tests/platform.mjs && node tests/loader.mjs",
-    "test:term": "node tests/term-logic.mjs && node tests/term-ui.mjs"
+    "test:term": "node tests/term-logic.mjs && node tests/term-ui.mjs",
+    "build:mcp": "node build/make_mcp.mjs",
+    "test:mcp": "node build/make_mcp.mjs && node tests/mcp.mjs"
   },
   "license": "MIT",
   "dependencies": {
     "firebase": "^12.19.0",
-    "n3": "^2.7.12"
+    "n3": "^2.7.12",
+    "fflate": "^0.8.3"
   },
   "devDependencies": {
     "axe-core": "^4.13.0",
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7",
+    "pdfjs-dist": "^6.5.438",
+    "@anthropic-ai/mcpb": "*"
   },
   "private": true,
   "type": "module"
