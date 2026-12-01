@@ -1,14 +1,15 @@
 {
   "name": "ontolens",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "OntoLens — визуализатор прикладных онтологий для экспертной валидации",
   "scripts": {
     "data": "python3 build/make_demo_data.py && python3 build/make_stress.py",
     "build": "node build/make_bundle.mjs",
-    "test": "node tests/run.mjs && node tests/run2.mjs && node tests/robustness.mjs && node tests/carry.mjs && node tests/a11y.mjs && node tests/platform.mjs && node tests/loader.mjs",
+    "test": "node tests/run.mjs && node tests/run2.mjs && node tests/robustness.mjs && node tests/carry.mjs && node tests/a11y.mjs && node tests/platform.mjs && node tests/loader.mjs && node tests/term-logic.mjs && node tests/term-ui.mjs",
     "protocol": "python3 build/make_protocol.py",
     "all": "npm run data && npm run build && npm run test && npm run protocol",
-    "test:platform": "node tests/platform.mjs && node tests/loader.mjs"
+    "test:platform": "node tests/platform.mjs && node tests/loader.mjs",
+    "test:term": "node tests/term-logic.mjs && node tests/term-ui.mjs"
   },
   "license": "MIT",
   "dependencies": {

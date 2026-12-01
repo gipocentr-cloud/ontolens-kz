@@ -202,6 +202,73 @@ export function makeFileWorkStore(ver, local, onError) {
   };
 }
 
+// ------------------------------------------------------------------ терминологическая работа (ТЗ 3.2, 9.1)
+/** Прочитать состояние терминологической работы из work\ версии: domains.json, decisions.json, journal.jsonl. */
+export async function readTermWork(ver) {
+  const wd = await subdir(ver.handle, WORK_DIR);
+  if (!wd) return null;
+  const dom = await readText(wd, 'domains.json');
+  const dec = await readText(wd, 'decisions.json');
+  const jl = await readText(wd, 'journal.jsonl');
+  if (dom == null && dec == null && jl == null) return null;
+  let state = {};
+  try { if (dec) state = { ...(JSON.parse(dec).state || {}) }; } catch (e) { throw new Error('decisions.json повреждён: ' + e.message); }
+  try { if (dom) Object.assign(state, JSON.parse(dom).state || {}); } catch (e) { throw new Error('domains.json повреждён: ' + e.message); }
+  const journal = [];
+  for (const line of (jl || '').split(/\r?\n/)) { if (!line.trim()) continue; try { journal.push(JSON.parse(line)); } catch (e) { /* строка повреждена — пропуск */ } }
+  return { state, journal };
+}
+
+/** Записать состояние в три файла work\. Журнал — по строке на событие. */
+export async function writeTermWork(ver, state, journal) {
+  const { scheme, schemeHistory, assign, ...rest } = state;
+  const stamp = { saved: new Date().toISOString(), version: ver.name };
+  await writeText(ver.handle, `${WORK_DIR}/domains.json`, JSON.stringify({ format: 'ontolens-term-domains/1', ...stamp, state: { scheme, schemeHistory, assign } }, null, 1));
+  await writeText(ver.handle, `${WORK_DIR}/decisions.json`, JSON.stringify({ format: 'ontolens-term-work/1', ...stamp, state: rest }, null, 1));
+  await writeText(ver.handle, `${WORK_DIR}/journal.jsonl`, journal.map((r) => JSON.stringify(r)).join('\n') + (journal.length ? '\n' : ''));
+}
+
+/** Файлы предложений модели: work\proposals\*.json. */
+export async function readProposalFiles(ver) {
+  const wd = await subdir(ver.handle, WORK_DIR);
+  const pd = wd ? await subdir(wd, 'proposals') : null;
+  if (!pd) return [];
+  const out = [];
+  for (const e of await list(pd)) if (e.kind === 'file' && /\.json$/i.test(e.name)) { const t = await readText(pd, e.name); if (t != null) out.push({ name: e.name, text: t }); }
+  return out;
+}
+
+async function copyDir(src, dst) {
+  for (const e of await list(src)) {
+    if (e.kind === 'directory') await copyDir(e.handle, await dst.getDirectoryHandle(e.name, { create: true }));
+    else {
+      const f = await e.handle.getFile();
+      const fh = await dst.getFileHandle(e.name, { create: true });
+      const w = await fh.createWritable();
+      await w.write(await f.arrayBuffer());
+      await w.close();
+    }
+  }
+}
+
+/** Следующее имя версии: …-vX.Y → …-vX.(Y+1) с датой сегодня. */
+export function nextVersionName(name, today) {
+  const m = /^(\d{6})-(.+)-v(\d+(?:\.\d+)*)$/.exec(name);
+  if (!m) return `${today}-${name}-v0.1`;
+  const parts = m[3].split('.').map(Number);
+  if (parts.length === 1) parts.push(0);
+  parts[parts.length - 1] += 1;
+  return `${today}-${m[2]}-v${parts.join('.')}`;
+}
+
+/** Зафиксировать версию: скопировать папку версии в новую рядом. Прежняя не меняется. */
+export async function copyVersion(dirHandle, ver, newName) {
+  try { await dirHandle.getDirectoryHandle(newName); throw new Error(`Папка «${newName}» уже есть`); } catch (e) { if (/уже есть/.test(e.message)) throw e; }
+  const dst = await dirHandle.getDirectoryHandle(newName, { create: true });
+  await copyDir(ver.handle, dst);
+  return dst;
+}
+
 // ------------------------------------------------------------------ IndexedDB: запомнить папку
 const DB = 'ontolens-vault', STORE = 'kv';
 function idb() {

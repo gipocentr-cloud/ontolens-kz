@@ -22,6 +22,10 @@ page.on('pageerror', (e) => R.console.push('pageerror: ' + e.message));
 // ================================================================ офлайн
 await page.goto(pathToFileURL(join(ROOT, 'dist/index.html')).href);
 await page.getByRole('button', { name: 'Демо: коллизии терминов' }).click();
+// с 3.2 корпус открывается на «Сводке»; коллизии — подраздел «Проверки»
+await page.waitForSelector('.tw-steps', { timeout: 15000 });
+await page.getByRole('tab', { name: /^Проверка/ }).click();
+await page.locator('.tw-subnav').getByRole('tab', { name: /Коллизии/ }).click();
 await page.waitForSelector('.cx-row', { timeout: 15000 });
 const st = () => page.evaluate(() => {
   // состояние приложения недоступно из бандла напрямую — читаем из разметки
@@ -29,7 +33,7 @@ const st = () => page.evaluate(() => {
   return { proved: Number((/(\d+)\s+доказано/.exec(t) || [])[1]), cand: Number((/(\d+)\s+кандидатов/.exec(t) || [])[1]), text: t };
 });
 let s0 = await st();
-ok('офлайн: корпус из CSV открылся на вкладке «Коллизии»', await page.getByRole('tab', { name: /Коллизии/ }).getAttribute('aria-selected') === 'true');
+ok('офлайн: корпус из CSV, «Проверка» → «Коллизии»', await page.getByRole('tab', { name: /Коллизии/ }).getAttribute('aria-selected') === 'true');
 ok('офлайн: 7 доказанных, 5 кандидатов (формализации из файла)', s0.proved === 7 && s0.cand === 5, s0);
 ok('офлайн: в списке «Доказанные» 7 строк', await page.locator('.cx-row').count() === 7);
 await page.locator('.cx-row', { hasText: 'информационная модель' }).first().click();
@@ -58,7 +62,7 @@ await page.locator('.cx-form button[type=submit]').click();
 ok('«Не могу оценить» требует комментарий', /нужен комментарий/.test(await page.locator('.ol-toast').innerText()));
 
 // формализация: разобрать определение ISO 3.3.8 «информационная модель»
-await page.getByRole('tab', { name: 'Формализация' }).click();
+await page.getByRole('tab', { name: /^(Формализация|Разбор определений)/ }).click();
 await page.locator('.seg.light button', { hasText: 'Без разбора' }).click();
 await page.locator('.cx-row', { hasText: '3.3.8' }).first().click();
 ok('формализация: текст определения и форма', /набор структурированных/.test(await page.locator('.cx-text.big').innerText()) && await page.locator('.cx-fform select').count() >= 1);
@@ -81,7 +85,7 @@ await page.getByRole('button', { name: 'Подтвердить' }).click();
 ok('цитата не из текста пункта — подтверждение отклонено', /Цитаты нет в тексте/.test(await page.locator('.ol-toast').innerText()));
 
 // аксиомы: S_set ⊥ S_digital → кандидат K1-open по «информационной модели» становится доказанным
-await page.getByRole('tab', { name: 'Аксиомы' }).click();
+await page.getByRole('tab', { name: /^(Аксиомы|Правила несовместимости)/ }).click();
 const before = await page.getByRole('tab', { name: /Коллизии/ }).innerText();
 const sug = await page.locator('.center').innerText();
 ok('аксиомы: предложено решить совместимость родов из кандидатов', /Предложено решить/i.test(sug) && /набор информации/.test(sug), sug.slice(sug.toLowerCase().indexOf('предложено'), sug.toLowerCase().indexOf('предложено') + 700));
@@ -117,6 +121,9 @@ ok('выгрузка формализаций .json с ключами «код|�
 // после перезагрузки работа сохраняется в браузере
 await page.reload();
 await page.getByRole('button', { name: 'Демо: коллизии терминов' }).click();
+await page.waitForSelector('.tw-steps', { timeout: 15000 });
+await page.getByRole('tab', { name: /^Проверка/ }).click();
+await page.locator('.tw-subnav').getByRole('tab', { name: /Коллизии/ }).click();
 await page.waitForSelector('.cx-row');
 const p3 = Number((await page.getByRole('tab', { name: /Коллизии/ }).innerText()).replace(/\D/g, ''));
 ok('офлайн: работа редактора переживает перезагрузку', p3 === p2, { p2, p3 });
@@ -148,7 +155,7 @@ await page.waitForTimeout(400);
 let d = await db();
 const rv = Object.values(d.reviews).filter((r) => r.oid === 'tkn-corpus');
 ok('вердикт эксперта записан на сервер', rv.length === 1 && rv[0].iri.startsWith('conflict:') && rv[0].verdict === 'compatible' && rv[0].email === 'jurist@example.com', rv);
-await page.getByRole('tab', { name: 'Формализация' }).click();
+await page.getByRole('tab', { name: /^(Формализация|Разбор определений)/ }).click();
 ok('эксперт видит разбор, но не меняет его', await page.locator('.cx-fform select').first().isDisabled() && await page.getByRole('button', { name: 'Подтвердить' }).count() === 0);
 ok('эксперт не видит диагностику', await page.getByRole('tab', { name: 'Диагностика' }).count() === 0);
 const denied = await page.evaluate(() => window.__ontolensBackend.saveWork('tkn-corpus', 'axiom', 'AXX', { id: 'AXX' }).then(() => 'ok', (e) => e.code));
@@ -161,7 +168,7 @@ const firstTitle = rv[0].label_ru;
 await page.locator('.cx-row', { hasText: firstTitle.slice(0, 30) }).first().click().catch(() => {});
 const rt = await page.locator('.right').innerText();
 ok('редактор видит оценку эксперта по коллизии', /Оценки экспертов: 1/i.test(rt) && /Противоречия нет/.test(rt), rt.slice(0, 400));
-await page.getByRole('tab', { name: 'Аксиомы' }).click();
+await page.getByRole('tab', { name: /^(Аксиомы|Правила несовместимости)/ }).click();
 await page.locator('.center .kv .r', { hasText: 'AX1' }).locator('input[type=checkbox]').uncheck();
 await page.waitForTimeout(300);
 d = await db();

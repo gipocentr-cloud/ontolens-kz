@@ -76,7 +76,7 @@ ok('хранилище: направление TIMSO найдено', /TIMSO/.te
 ok('хранилище: три версии, новая сверху с пометкой «последняя»', await page.locator('.vver').count() === 3 && /261116-TimsoOnt-KZ-v0\.2\.1/.test(await page.locator('.vver.latest').innerText()), await page.locator('.vver').allInnerTexts());
 ok('версия: сводка из metrics.json (понятия, положения, HermiT)', /99 понятий · 596 положений · HermiT: непротиворечива/.test(listText), listText);
 ok('версия: дата из имени папки', /16\.11\.2026/.test(listText));
-ok('версия: кнопки «Открыть», «Коллизии», «Отчёт»', await page.locator('.vver.latest button').allInnerTexts().then((t) => t.join('|') === 'Открыть|Коллизии|Отчёт'));
+ok('версия: кнопки «Открыть», «Терминология», «Отчёт»', await page.locator('.vver.latest button').allInnerTexts().then((t) => t.join('|') === 'Открыть|Терминология|Отчёт'));
 await page.screenshot({ path: join(OUT, '81-vault-list.png') });
 const AXE = readFileSync(join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
 async function axeCheck(p, name) {
@@ -194,10 +194,11 @@ ok('после переноса оценки записаны в work новой
 // 10. корпус: коллизии; работа редактора → work/corpus-work.json
 await page.locator('button.back').click();
 await page.waitForSelector('.vver');
-await page.locator('.vver.latest').getByRole('button', { name: 'Коллизии' }).click();
-await page.waitForSelector('.cx-stats', { timeout: 30000 });
-ok('коллизии: корпус из corpus/*.csv открыт', await page.getByRole('tab', { name: /Коллизии/ }).getAttribute('aria-selected') === 'true');
-await page.getByRole('tab', { name: 'Аксиомы' }).click();
+await page.locator('.vver.latest').getByRole('button', { name: 'Терминология' }).click();
+await page.waitForSelector('.tw-steps', { timeout: 30000 });
+ok('терминология: корпус из corpus/*.csv открыт на «Сводке», работа — в папке версии', await page.getByRole('tab', { name: 'Сводка' }).getAttribute('aria-selected') === 'true' && /в папке версии|сохранено/.test(await page.locator('#tw-saved').innerText()));
+await page.getByRole('tab', { name: /^Проверка/ }).click();
+await page.locator('.tw-subnav').getByRole('tab', { name: 'Правила несовместимости' }).click();
 await page.locator('details.cx-new summary', { hasText: '+ класс' }).click();
 await page.locator('details.cx-new[open] .cx-inline input').first().fill('цифровое представление');
 await page.getByRole('button', { name: 'Добавить класс' }).click();
@@ -213,10 +214,56 @@ await page.screenshot({ path: join(OUT, '84-vault-corpus.png') });
 await page.locator('button.back').click();
 await page.waitForSelector('.vver');
 await page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('ontolens.work')).forEach((k) => localStorage.removeItem(k)));
-await page.locator('.vver.latest').getByRole('button', { name: 'Коллизии' }).click();
-await page.waitForSelector('.cx-stats');
-await page.getByRole('tab', { name: 'Аксиомы' }).click();
+await page.locator('.vver.latest').getByRole('button', { name: 'Терминология' }).click();
+await page.waitForSelector('.tw-steps', { timeout: 30000 });
+await page.getByRole('tab', { name: /^Проверка/ }).click();
+await page.locator('.tw-subnav').getByRole('tab', { name: 'Правила несовместимости' }).click();
 ok('чистый браузер: структурный класс восстановлен из work/corpus-work.json', /цифровое представление/.test(await page.locator('main, .main').first().innerText()));
+
+// 10а. терминологическая работа (ТЗ 3.2): документ подтверждён → work/decisions.json, journal.jsonl; фиксация версии
+const readWork = (ver, name) => page.evaluate(async ([ver, name]) => {
+  const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('OntoLens_Files');
+  const w = await (await (await root.getDirectoryHandle('OntoLensF_TIMSO')).getDirectoryHandle(ver)).getDirectoryHandle('work');
+  return await (await (await w.getFileHandle(name)).getFile()).text();
+}, [ver, name]).catch((e) => 'ERR ' + e);
+await page.getByRole('tab', { name: 'Сводка' }).click();
+await page.locator('.tw-step', { hasText: 'Документы' }).click();
+await page.locator('.tw-docs tbody input[type=checkbox][aria-label^="Подтверждён"]').first().check();
+await page.waitForTimeout(900);
+const decJson = await readWork('261116-TimsoOnt-KZ-v0.2.1', 'decisions.json');
+const jl = await readWork('261116-TimsoOnt-KZ-v0.2.1', 'journal.jsonl');
+const domJson = await readWork('261116-TimsoOnt-KZ-v0.2.1', 'domains.json');
+ok('терминология: состояние в work/decisions.json и domains.json', /"confirmed": true/.test(decJson) && /D05/.test(domJson) && /геотехника/.test(domJson), decJson.slice(0, 200));
+ok('терминология: журнал в work/journal.jsonl по строке на событие', jl.trim().split('\n').length === 1 && /doc.confirm/.test(jl), jl.slice(0, 200));
+// снимок прежней папки до фиксации
+const snapDir = (ver) => page.evaluate(async (ver) => {
+  const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('OntoLens_Files');
+  const out = {};
+  async function walk(d, pre) { for await (const [n, hd] of d.entries()) { if (hd.kind === 'directory') await walk(hd, pre + n + '/'); else { const f = await hd.getFile(); const b = new Uint8Array(await f.arrayBuffer()); let x = 0; for (const c of b) x = (Math.imul(x, 31) + c) >>> 0; out[pre + n] = b.length + ':' + x; } } }
+  await walk(await (await root.getDirectoryHandle('OntoLensF_TIMSO')).getDirectoryHandle(ver), '');
+  return out;
+}, ver);
+await page.getByRole('tab', { name: 'Итог' }).click();
+await page.getByRole('button', { name: 'Зафиксировать версию' }).click();
+await page.getByRole('button', { name: 'Зафиксировать', exact: true }).click();
+ok('фиксация: без заметки версия не фиксируется', /Нужна заметка/.test(await page.locator('.ol-modal').innerText()));
+await page.locator('.ol-modal input[type=text]').fill('проверка фиксации');
+const before = await snapDir('261116-TimsoOnt-KZ-v0.2.1');
+await page.getByRole('button', { name: 'Зафиксировать', exact: true }).click();
+await page.waitForFunction(() => /v0\.2\.2/.test(document.querySelector('.chip.vchip') ? document.querySelector('.chip.vchip').innerText : ''), null, { timeout: 30000 }).catch(() => {});
+const vchip = (await page.locator('.chip.vchip').innerText().catch(() => '')) + ' | ' + (await page.locator('.ol-toast').innerText().catch(() => 'нет сообщения')) + ' | ' + R.console.slice(-3).join(' / ');
+const newName = (/(\d{6}-TimsoOnt-KZ-v0\.2\.2)/.exec(vchip) || [])[1];
+ok('фиксация: создана новая версия …-v0.2.2 и открыта', !!newName, vchip);
+const after = await snapDir('261116-TimsoOnt-KZ-v0.2.1');
+const beforeNoJournal = JSON.stringify(Object.fromEntries(Object.entries(before).filter(([k]) => !/^work\/(journal|decisions|domains)/.test(k))));
+const afterNoJournal = JSON.stringify(Object.fromEntries(Object.entries(after).filter(([k]) => !/^work\/(journal|decisions|domains)/.test(k))));
+ok('фиксация: прежняя папка побайтно не изменилась (кроме записи о фиксации в её журнале)', beforeNoJournal === afterNoJournal && Object.keys(before).length === Object.keys(after).length, { before: Object.keys(before).length, after: Object.keys(after).length });
+if (newName) {
+  const copy = await snapDir(newName);
+  ok('фиксация: новая папка — полная копия', Object.keys(copy).length === Object.keys(after).length);
+  const jl2 = await readWork(newName, 'journal.jsonl');
+  ok('фиксация: в журнале новой версии есть запись с заметкой', /проверка фиксации/.test(jl2));
+}
 
 // 11. только чтение: браузер без showDirectoryPicker (Firefox, Safari) — папка через webkitdirectory
 const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 900 } });

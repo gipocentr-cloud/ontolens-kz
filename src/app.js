@@ -18,13 +18,15 @@ import {
 import { makeT, pickLang, plural } from './ui/i18n.js';
 import { mergeReviews, makeSyncQueue } from './platform.js';
 import { makeCorpusUI, splitCorpusFiles, corpusForViewer, corpusViewerFiles } from './ui/corpus-ui.js';
+import { makeTermUI, TERM_VIEWS } from './ui/term-ui.js';
 import { corpusProfile } from './corpus/glossary.js';
 import {
   fsSupported, scanVault, versionFiles, readReviewFiles, writeText, makeFileWorkStore, kvGet, kvSet, permission,
+  readTermWork, writeTermWork, readProposalFiles, copyVersion, nextVersionName,
   treeFromFileList, readText, WORK_DIR, DIRECTION_PREFIX,
 } from './core/vault.js';
 
-const VERSION = '3.1.0 · 261116';
+const VERSION = '3.2.0 · 261201';
 
 // --------------------------------------------------------------------------
 //  Мини-DOM
@@ -173,6 +175,7 @@ const S = {
   serverReviews: null,         // [{email, expert, items}] — для редактора
   others: null,                // {iri, hidden, items} — оценки коллег по текущему термину
   cx: null,                    // корпус определений (ТЗ v3.1): {corpus, work, res, …}
+  tw: null,                    // терминологическая работа (ТЗ 3.2): {ctx, corpus, idx, probs, runs, ui}
   // хранилище моделей на диске (папка OntoLens_Files): {root, scan, perm, busy, error, readOnly, current, last}
   vault: { root: null, scan: null, perm: null, busy: false, error: null, readOnly: false, current: null, last: null },
 };
@@ -229,13 +232,16 @@ async function loadTexts(files, profileOverride) {
       S.parseDismissed = false;
       buildMinimap();
       S.cx = null;
+      S.tw = null;
       if (cv) {
         await cxUI.attach(cv.corpus, cp, model.hash);
         Object.assign(S.cx, { ttlName: cv.ttlName, rest: cv.rest });
         rebuildCorpusModel();
         S.view = 'conflicts';
+        // терминологическая работа (ТЗ 3.2): в офлайн-файле и в хранилище; на платформе — прежние экраны коллизий
+        if (!S.srv) { await termUI.attach(S.cx.corpus, model.hash); S.view = 'tsum'; }
         S.profileName = 'корпус определений';
-      } else if (['conflicts', 'formal', 'axioms'].includes(S.view)) S.view = 'terms';
+      } else if (['conflicts', 'formal', 'axioms', ...TERM_VIEWS].includes(S.view)) S.view = 'terms';
     }
   } catch (err) {
     S.loadError = String(err && err.stack || err);
@@ -331,7 +337,12 @@ function render() {
       h('button.linkbtn', { onclick: () => { S.view = 'diag'; S.activeCheck = S.checks.find((c) => c.id === 'parse-errors'); render(); } }, T('details')),
       h('button.btn', { onclick: () => { S.parseDismissed = true; render(); }, 'aria-label': T('close') }, '✕')));
   }
-  const cxPanes = S.cx ? cxUI.panes() : null;
+  if (S.tw) {
+    app.appendChild(termUI.stepsBar());
+    const sub = termUI.checkSubnav();
+    if (sub) app.appendChild(sub);
+  }
+  const cxPanes = (S.tw ? termUI.panes() : null) || (S.cx ? cxUI.panes() : null);
   if (!cxPanes) app.appendChild(crumbs());
   const main = h('div.main');
   if (cxPanes) {
@@ -462,10 +473,10 @@ function topbar() {
         S.files[0] || '—'),
       S.files.length > 1 ? h('span', { style: { color: '#A8A49B', flexShrink: '0' } }, `+${S.files.length - 1}`) : null),
     h('nav.navtabs', { role: 'tablist' },
-      ...(S.cx ? cxUI.tabs() : []),
+      ...(S.tw ? termUI.tabs() : S.cx ? cxUI.tabs() : []),
       h('button', { role: 'tab', 'aria-selected': String(S.view === 'terms'),
-        'data-tip': T('tips').tabTerms,
-        onclick: () => { S.view = 'terms'; render(); } }, T('tabTerms')),
+        'data-tip': S.tw ? 'Граф понятий корпуса: иерархия, окрестность, карточка' : T('tips').tabTerms,
+        onclick: () => { S.view = 'terms'; render(); } }, S.tw ? 'Граф' : T('tabTerms')),
       srvExpert() ? null : h('button', { role: 'tab', 'aria-selected': String(S.view === 'diag'),
         'data-tip': T('tips').tabDiag,
         onclick: () => { S.view = 'diag'; render(); } }, T('tabDiag')),
@@ -2089,6 +2100,7 @@ function hotkeys(ev) {
     if (ev.key === 'Escape') { ev.target.blur(); }
     return;
   }
+  if (S.model && S.tw && termUI.hotkey(ev)) return;
   if (S.model && S.cx && cxUI.hotkey(ev)) return;
   if (inReview && /^[1-6]$/.test(ev.key) && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
     const r = document.querySelectorAll('input[name="rv-verdict"]')[Number(ev.key) - 1];
@@ -2252,6 +2264,8 @@ async function openVaultVersion(dir, ver, mode) {
 
 function closeToVault() {
   flushVaultReviewSave();
+  termUI.flush();
+  S.tw = null;
   S.model = null; S.cx = null; S.vault.current = null; S.loadError = null;
   if (S.vault.root && S.vault.perm === 'granted') rescanVault(); else render();
 }
@@ -2320,7 +2334,7 @@ async function writeVaultReview() {
     S.vault.lastSaved = new Date();
   } catch (e) { toast('Оценки не записаны в папку версии: ' + (e && e.message || e), null, null, true); }
 }
-window.addEventListener('beforeunload', () => flushVaultReviewSave());
+window.addEventListener('beforeunload', () => { flushVaultReviewSave(); termUI.flush(); });
 
 /** Отчёт о сборке (METRICS.md) — в окне, простым Markdown. */
 async function showVersionReport(ver) {
@@ -2422,7 +2436,7 @@ function vaultPanel() {
         h('div.vmeta', meta || `${v.ttl.length} файл(ов) .ttl`),
         h('div.vbtns',
           v.ttl.length ? h('button.btn' + (i === 0 ? '.primary' : ''), { onclick: () => openVaultVersion(d, v, 'onto'), 'data-tip': `Открыть онтологию: ${v.ttl.join(', ')}${v.profile ? ' + profile.json' : ''}` }, 'Открыть') : null,
-          v.corpusCsv.length ? h('button.btn', { onclick: () => openVaultVersion(d, v, 'corpus'), 'data-tip': `Проверка коллизий по глоссарию: ${v.corpusCsv.join(', ')}` }, 'Коллизии') : null,
+          v.corpusCsv.length ? h('button.btn', { onclick: () => openVaultVersion(d, v, 'corpus'), 'data-tip': `Терминологическая работа по глоссарию: ${v.corpusCsv.join(', ')} — домены, проблемы, решения, коллизии` }, 'Терминология') : null,
           v.metricsMd ? h('button.btn', { onclick: () => showVersionReport(v), 'data-tip': 'Отчёт о сборке пакета (METRICS.md)' }, 'Отчёт') : null)));
     });
     box.appendChild(sec);
@@ -2430,7 +2444,7 @@ function vaultPanel() {
   return box;
 }
 
-function cxView() { return !!(S.cx && ['conflicts', 'formal', 'axioms'].includes(S.view)); }
+function cxView() { return !!(S.cx && ['conflicts', 'formal', 'axioms', ...TERM_VIEWS].includes(S.view)); }
 function srvExpert() { return !!(S.srv && S.srv.role !== 'editor'); }
 
 /** Оценка коллизии: хранится рядом с оценками терминов, ключ — 'conflict:…' (ТЗ v3.1, 6). */
@@ -2447,6 +2461,57 @@ const cxUI = makeCorpusUI({ h, S, render: () => render(), toast: (...a) => toast
   workStore: (local) => (S.vault.current && !S.vault.readOnly && !S.srv
     ? makeFileWorkStore(S.vault.current.ver, local, (e) => toast('Работа не записана в папку версии: ' + (e && e.message || e), null, null, true))
     : local) });
+
+/** Хранилище терминологической работы: папка версии (work\\) или браузер. */
+function makeTermStore(hash) {
+  const key = 'ontolens.term.' + hash;
+  const local = {
+    kind: 'local',
+    async load() { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; } },
+    async save(state, journal) { try { localStorage.setItem(key, JSON.stringify({ state, journal })); } catch (e) { throw new Error('браузер не дал сохранить (' + (e && e.name || e) + ')'); } },
+  };
+  const cur = S.vault.current;
+  if (!cur || S.srv) return local;
+  const ver = cur.ver;
+  return {
+    kind: S.vault.readOnly ? 'local' : 'vault',
+    async load() { return (await readTermWork(ver)) || (await local.load()); },
+    async save(state, journal) {
+      await local.save(state, journal).catch(() => {});
+      if (!S.vault.readOnly) await writeTermWork(ver, state, journal);
+    },
+  };
+}
+
+const termUI = makeTermUI({ h, S, render: () => render(), toast: (...a) => toast(...a), download: (...a) => download(...a), csv, dateSlug, modal,
+  makeStore: makeTermStore,
+  who: () => S.review.expert || loadPref('expert', '') || 'редактор',
+  title: () => (S.vault.current ? `${S.vault.current.dir.label} · ${S.vault.current.ver.name}` : (S.files[0] || 'корпус')),
+  versionName: () => (S.vault.current ? S.vault.current.ver.name : ''),
+  inVault: () => !!(S.vault.current && !S.vault.readOnly),
+  readProposalFiles: () => (S.vault.current ? readProposalFiles(S.vault.current.ver) : Promise.resolve([])),
+  saveProposalFile: async (name, text) => {
+    if (!S.vault.current || S.vault.readOnly) return false;
+    await writeText(S.vault.current.ver.handle, `${WORK_DIR}/proposals/${name}`, text);
+    return true;
+  },
+  onCorpusChanged: () => { if (S.cx) { cxUI.analyse(); rebuildCorpusModel(); } },
+  openGraph: (cid) => {
+    const e = S.model && S.model.classes.find((x) => x.iri.endsWith('#' + cid));
+    if (e) select(e.iri); else toast('Понятие не найдено на графе.', null, null, true);
+  },
+  fixVersion: async (note) => {
+    const cur = S.vault.current;
+    const name = nextVersionName(cur.ver.name, dateSlug());
+    await copyVersion(cur.dir.handle, cur.ver, name);
+    S.vault.scan = await scanVault(S.vault.root);
+    const dir = S.vault.scan.directions.find((x) => x.name === cur.dir.name);
+    const ver = dir && dir.versions.find((x) => x.name === name);
+    if (!ver) throw new Error('новая папка не найдена после копирования');
+    await openVaultVersion(dir, ver, 'corpus');
+    return name;
+  },
+});
 
 /** Строка оценки коллеги (та же разметка, что у импортированных файлов). */
 function otherRow(name, it) {
