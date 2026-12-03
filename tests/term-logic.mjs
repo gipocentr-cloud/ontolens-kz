@@ -71,6 +71,21 @@ const bad = [
   { kind: 'document', code: S.docs[1].doc_code, title: 'уже есть' },
   { kind: 'unknown_kind' },
 ];
+// дубль определения: тот же документ и термин в другом пункте; тот же текст под другим термином
+{
+  const d0 = base.definitions.find((d) => d.docCode === S.docs[0].doc_code && d.text.ru);
+  const dupTerm = { kind: 'definition', doc: d0.docCode, clause: '99.1', term_ru: d0.label.ru, def_ru: 'другой текст определения для проверки' };
+  const dupText = { kind: 'definition', doc: d0.docCode, clause: '99.2', term_ru: 'другой термин проверки', def_ru: d0.text.ru };
+  const c0 = { idx, st: ctx.state, decided: new Map(), schemeCodes: new Set(ctx.state.scheme.items.map((x) => x.code)) };
+  ok('дубль определения (тот же термин в документе, другой пункт) отсеян', checkItem(dupTerm, c0).some((x) => /уже есть/.test(x)), checkItem(dupTerm, c0));
+  ok('дубль определения (тот же текст под другим термином) отсеян', checkItem(dupText, c0).some((x) => /уже есть/.test(x)), checkItem(dupText, c0));
+}
+// О3 в середине определения («…, не являющийся …»)
+{
+  const extra = corpusFromTables([...S.terms, { doc_code: S.docs[0].doc_code, clause: '77.1', term_ru: 'проверочный элемент отрицания', def_ru: 'конструктивный элемент, не являющийся несущим' }], S.docs, { name: 'neg' });
+  const st2 = emptyState(); const c2 = effectiveCorpus(extra, st2); const i2 = buildIndex(c2, st2); const p2 = findProblems(c2, i2, st2);
+  ok('О3: «не являющийся» в середине определения найден', p2.list.some((p) => p.code === 'О3' && /77\.1/.test(p.text)));
+}
 const good = { kind: 'domain', concept: S.control[8], domain: 'D01' };
 const run = parseRunFile(JSON.stringify({ format: 'ontolens-proposals/1', run: { id: 'run-bad' }, items: [...bad, good].map((x, i) => ({ id: 'p' + i, ...x })) }), 'run-bad.json');
 const cctx = { idx, st: ctx.state, decided: new Map(), schemeCodes, runId: 'run-bad' };

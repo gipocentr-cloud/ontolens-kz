@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { join } from 'node:path';
 import {
   vaultRoot, inside, listCorpora, loadCorpus, refreshRuns, sourceFiles, docFile, documentLines, extractLines, textIndexOf, docTextMap,
-  writeRun, readRun, nextRunId, checkItem, signature, SOURCE_DIR,
+  writeRun, readRun, nextRunId, checkItem, signature, SOURCE_DIR, normPath, writeAtomic,
 } from './vault-node.mjs';
 import { findConcept, findDoc, needsDecision, volume } from '../src/term/build.js';
 import { PROBLEM_TITLES, SEVERITY, worstOf } from '../src/term/problems.js';
@@ -22,7 +22,7 @@ import { findTerm } from '../src/term/usage.js';
 import { foldText } from '../src/corpus/normalize.js';
 import { STATUSES } from '../src/corpus/glossary.js';
 
-export const SERVER_VERSION = '3.2.1';
+export const SERVER_VERSION = '3.2.1+261203';
 const NO_MODEL = '[текст не передаётся: у документа отметка «не отправлять в модель»]';
 
 const ok = (data) => ({ content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data, null, 1) }] });
@@ -36,11 +36,12 @@ const defView = (L, d) => ({ id: d.id, doc: d.docCode, clause: d.clause, term: d
 const docView = (L, d) => ({ code: d.code, title: d.title, kind: d.kind, year: d.year, status: STATUSES[d.status] || d.status, rank: d.rank,
   confirmed: !!(L.state.docs[d.id] && L.state.docs[d.id].confirmed), no_model: noModel(L, d.id), file: docFile(L, d.id) || null,
   definitions: L.corpus.definitions.filter((x) => x.doc === d.id).length });
-function conceptRow(L, e) {
+function conceptRow(L, e, withDefs) {
   const open = (L.probs.byConcept.get(e.id) || []).filter((p) => p.status === 'open');
+  const defs = withDefs ? e.defs.slice(0, 3).map((d) => ({ doc: d.docCode, clause: d.clause || undefined, text: noModel(L, d.doc) ? NO_MODEL : (d.text.ru.length > 400 ? d.text.ru.slice(0, 400) + '…' : d.text.ru) })) : undefined;
   return { id: e.id, name: e.display, terms: e.terms.map((t) => t.text), domain: e.assign && e.assign.main || null, domain_unresolved: !!(e.assign && e.assign.unresolved),
     documents: e.docs.map((x) => L.idx.docs.get(x).code), definitions: e.defs.length, open_problems: open.map((p) => p.code), worst: worstOf(open) ? SEVERITY[worstOf(open)] : null,
-    decision: e.decision ? (e.stale ? 'устарело' : DECISION_STATUS[e.status] || e.status) : 'нет', descriptor: e.descriptor || null };
+    decision: e.decision ? (e.stale ? 'устарело' : DECISION_STATUS[e.status] || e.status) : 'нет', descriptor: e.descriptor || null, definition_texts: defs };
 }
 const page = (arr, offset = 0, limit = 50) => ({ total: arr.length, offset, limit, items: arr.slice(offset, offset + limit) });
 
@@ -54,6 +55,8 @@ export function makeServer() {
       'Дескриптор — единственно верный термин понятия; аскриптор — другой термин того же понятия, подлежащий замене. Принятое сокращение — краткая форма дескриптора.',
       'Каждое предложение снабжайте основанием: цитатой из текста с документом и пунктом. Цитата проверяется по тексту.',
       'Перед предложением вызовите list_rejections: не предлагайте то, что редактор уже отклонил.',
+      'Длинный документ: get_document_text с outline=true (оглавление с offset) или find="…" (поиск), затем страница с нужного offset. Пути можно писать с \\ или /.',
+      'Очередь get_queue сразу даёт тексты определений: отдельный get_concept на каждое понятие не нужен.',
     ].join('\n'),
   });
   const corpusArg = z.string().describe('Корпус: «OntoLensF_<направление>/<версия>» из list_corpora, имя версии или направления (тогда последняя версия)');
@@ -97,8 +100,11 @@ export function makeServer() {
 
   server.registerTool('get_document_text', { title: 'Текст документа', description: 'Текст документа строками-абзацами; можно диапазон пунктов (from_clause…to_clause) и страницу по знакам. Для документа с отметкой «не отправлять в модель» — отказ.',
     inputSchema: { corpus: corpusArg, doc: z.string().describe('Обозначение документа или путь файла из unbound_source_files'), from_clause: z.string().optional(), to_clause: z.string().optional(),
+      outline: z.boolean().optional().describe('Только оглавление: разделы, части, приложения с позицией (offset) в тексте'),
+      find: z.string().optional().describe('Найти строку в тексте: позиции (offset), пункт и фрагменты, без текста целиком'),
       offset: z.number().int().min(0).optional(), limit: z.number().int().min(1000).max(60000).optional().describe('Знаков на страницу, по умолчанию 20000') }, annotations: { readOnlyHint: true } },
-  wrap(async ({ corpus, doc, from_clause, to_clause, offset = 0, limit = 20000 }) => {
+  wrap(async ({ corpus, doc, from_clause, to_clause, outline = false, find, offset = 0, limit = 20000 }) => {
+    doc = normPath(doc);
     const L = await loadCorpus(root, corpus);
     let lines, label;
     const d = findDoc(L.idx, doc);
@@ -113,6 +119,26 @@ export function makeServer() {
       lines = await extractLines(inside(root, f.abs));
       label = f.file;
     }
+    if (outline || find) {
+      const pos = [];
+      let at = 0;
+      for (const l of lines) { pos.push(at); at += l.length + 1; }
+      const cl = clausesOf(lines);
+      const clStart = new Set(cl.map((c) => c.start));
+      const clauseAtLine = (i) => { let c = ''; for (const x of cl) { if (x.start <= i) c = x.clause; else break; } return c; };
+      if (outline) {
+        const heads = [];
+        lines.forEach((l, i) => {
+          if (!clStart.has(i) && l.length < 200 && /^(Раздел|Часть|Глава|Приложение|Section|Part|Annex|Schedule)(?=[\s.:]|$)/i.test(l)) heads.push({ offset: pos[i], line: l });
+        });
+        return { document: label, chars: at, clauses_found: cl.length, headings: heads.slice(0, 300), clauses_first: cl.slice(0, 30).map((c) => c.clause),
+          note: 'Текст раздела: get_document_text с offset заголовка или from_clause/to_clause. Оглавление в начале документа тоже попадает в заголовки — берите вторые вхождения.' };
+      }
+      const q = foldText(find);
+      const hits = [];
+      lines.forEach((l, i) => { if (hits.length < 50 && foldText(l).includes(q)) hits.push({ offset: pos[i], clause: clauseAtLine(i), line: l.length > 240 ? l.slice(0, 240) + '…' : l }); });
+      return { document: label, find, hits: hits.length, items: hits };
+    }
     const text = textRange(lines, from_clause, to_clause);
     if (text == null) throw new Error(`Пункт «${from_clause || to_clause}» не найден. Пункты распознаются по номеру в начале абзаца («3.12», «A3G4»).`);
     const chunk = text.slice(offset, offset + limit);
@@ -120,8 +146,8 @@ export function makeServer() {
   }));
 
   server.registerTool('list_concepts', { title: 'Понятия', description: 'Понятия корпуса с фильтрами: домен (код, «none» — без домена), статус решения (none, draft, review, accepted, need), код проблемы, поиск по терминам.',
-    inputSchema: { corpus: corpusArg, domain: z.string().optional(), status: z.string().optional(), problem: z.string().optional(), query: z.string().optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(500).optional() },
-    annotations: { readOnlyHint: true } }, wrap(async ({ corpus, domain, status, problem, query, offset = 0, limit = 100 }) => {
+    inputSchema: { corpus: corpusArg, domain: z.string().optional(), status: z.string().optional(), problem: z.string().optional(), query: z.string().optional(), with_definitions: z.boolean().optional().describe('Добавить тексты определений (до трёх, до 400 знаков)'), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(500).optional() },
+    annotations: { readOnlyHint: true } }, wrap(async ({ corpus, domain, status, problem, query, with_definitions = false, offset = 0, limit = 100 }) => {
     const L = await loadCorpus(root, corpus);
     const q = foldText(query || '');
     const list = L.idx.list.filter((e) => {
@@ -133,7 +159,7 @@ export function makeServer() {
       if (q && !e.terms.some((t) => foldText(t.text).includes(q))) return false;
       return true;
     });
-    return page(list.map((e) => conceptRow(L, e)), offset, limit);
+    return page(list.map((e) => conceptRow(L, e, with_definitions)), offset, limit);
   }));
 
   server.registerTool('get_concept', { title: 'Понятие', description: 'Понятие полностью: термины по документам, определения (тексты из документов с отметкой «не отправлять в модель» скрыты), домен, проблемы, решение, употребление терминов в текстах.',
@@ -191,8 +217,8 @@ export function makeServer() {
   }));
 
   server.registerTool('get_queue', { title: 'Очередь работы', description: 'Что ждёт предложений. kind: definitions — документы с текстом, но без определений в корпусе; domains — понятия без домена; decisions — понятия, которым нужно решение; kk — принятые решения без казахского дескриптора. Понятия, по которым уже есть ожидающее предложение того же вида, не возвращаются — работу можно прервать и продолжить.',
-    inputSchema: { corpus: corpusArg, kind: z.enum(['definitions', 'domains', 'decisions', 'kk']), domain: z.string().optional(), limit: z.number().int().min(1).max(500).optional() },
-    annotations: { readOnlyHint: true } }, wrap(async ({ corpus, kind, domain, limit = 50 }) => {
+    inputSchema: { corpus: corpusArg, kind: z.enum(['definitions', 'domains', 'decisions', 'kk']), domain: z.string().optional(), with_definitions: z.boolean().optional().describe('Тексты определений в каждой строке; по умолчанию да'), limit: z.number().int().min(1).max(500).optional() },
+    annotations: { readOnlyHint: true } }, wrap(async ({ corpus, kind, domain, with_definitions = true, limit = 50 }) => {
     const L = await loadCorpus(root, corpus);
     const pendingFor = (k) => new Set([...L.pendingSig.values()].filter((x) => x.it.kind === k).map((x) => { const c = x.it.concept ? findConcept(L.idx, x.it.concept) : null; return c ? c.id : null; }).filter(Boolean));
     if (kind === 'definitions') {
@@ -210,7 +236,7 @@ export function makeServer() {
     if (kind === 'domains') { const p = pendingFor('domain'); list = L.idx.list.filter((e) => !(e.assign && e.assign.main && !e.assign.unresolved) && !p.has(e.id)); }
     else if (kind === 'decisions') { const p = pendingFor('decision'); list = L.idx.list.filter((e) => dom(e) && needsDecision(e, L.probs.openByConcept) && !e.decision && !p.has(e.id)); }
     else { list = L.idx.list.filter((e) => dom(e) && e.status === 'accepted' && e.kkStatus === 'none'); }
-    return { kind, total: list.length, items: list.slice(0, limit).map((e) => conceptRow(L, e)) };
+    return { kind, total: list.length, items: list.slice(0, limit).map((e) => conceptRow(L, e, with_definitions)) };
   }));
 
   server.registerTool('list_rejections', { title: 'Отклонённые предложения', description: 'Предложения, которые редактор отклонил, с причинами. Читайте перед новыми предложениями, чтобы не повторять.',
@@ -291,11 +317,11 @@ export function makeServer() {
       rank: z.number().int().min(1).max(9).optional(), replaces: z.string().optional(), confidence: conf, basis } },
   wrap(async (a) => {
     const L = await loadCorpus(root, a.corpus);
-    const f = (await sourceFiles(L)).find((x) => x.file === a.file || x.name === a.file);
+    const want = normPath(a.file);
+    const f = (await sourceFiles(L)).find((x) => x.file === want || x.name === want);
     if (!f) throw new Error(`Файл «${a.file}» не найден в папках «${SOURCE_DIR}» версии и направления.`);
     const lines = await extractLines(inside(root, f.abs));
-    const { writeFile } = await import('node:fs/promises');
-    if (!/\.(txt|md)$/i.test(f.abs)) await writeFile(f.abs + '.txt', lines.join('\n'), 'utf8').catch(() => {});
+    if (!/\.(txt|md)$/i.test(f.abs)) await writeAtomic(f.abs + '.txt', lines.join('\n')).catch(() => {});
     const existing = findDoc(L.idx, a.code);
     const item = existing
       ? { kind: 'docfile', doc: existing.code, file: f.file, confidence: a.confidence, basis: a.basis }

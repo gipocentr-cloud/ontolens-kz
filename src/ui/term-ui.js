@@ -189,7 +189,7 @@ export function makeTermUI(d) {
       { n: 1, key: 'docs', title: 'Документы', view: 'tdoc', text: `${conf} из ${docs.length}`, done: conf === docs.length && docs.length > 0, next: 'подтвердить документы' },
       { n: 2, key: 'terms', title: 'Термины', view: 'tprop', text: t.pendingDefs ? `${t.corpus.definitions.length}, ждут ${t.pendingDefs}` : `${t.corpus.definitions.length} определений`, done: !t.pendingDefs && !samplesBad, next: 'принять извлечённые определения' },
       { n: 3, key: 'domains', title: 'Домены', view: 'tdom', text: `${assigned} из ${idx.list.length}`, done: idx.list.length > 0 && (idx.list.length - assigned) / idx.list.length < 0.05, next: 'разложить понятия по доменам' },
-      { n: 4, key: 'check', title: 'Проверка', view: 'tchk', text: `${P.stats.open} открыто${crit ? `, критических ${crit}` : ''}`, done: crit === 0, next: 'разобрать критические проблемы' },
+      { n: 4, key: 'check', title: 'Проверка', view: 'tchk', text: crit ? `критических ${crit} · открыто ${P.stats.open}` : `критических нет · открыто ${P.stats.open}`, done: crit === 0, next: 'разобрать критические проблемы' },
       { n: 5, key: 'decide', title: 'Решения', view: 'treg', preset: 'need', text: `${acc} из ${need.length}`, done: need.length > 0 && acc === need.length, next: 'принять решения по понятиям' },
       { n: 6, key: 'final', title: 'Итог', view: 'tfin', text: d.versionName ? d.versionName() : 'вне хранилища', done: false, next: 'зафиксировать версию и выгрузить глоссарий' },
     ];
@@ -281,19 +281,26 @@ export function makeTermUI(d) {
   function documents() {
     const t = T();
     const st = t.ctx.state;
-    const docs = t.corpus.documents.slice().sort((a, b) => a.rank - b.rank || (a.year || 0) - (b.year || 0));
+    const ui = t.ui.docs || (t.ui.docs = { onlyDefs: false });
+    const nDefs = new Map();
+    for (const y of t.corpus.definitions) nDefs.set(y.doc, (nDefs.get(y.doc) || 0) + 1);
+    const all = t.corpus.documents.slice().sort((a, b) => a.rank - b.rank || (a.year || 0) - (b.year || 0));
+    const useful = (x) => nDefs.get(x.id) || docFileOf(st, x.id);
+    const docs = ui.onlyDefs ? all.filter(useful) : all;
     const unconf = docs.filter((x) => !(st.docs[x.id] && st.docs[x.id].confirmed));
     const setDoc = (doc, patch, label, msg) => act([{ path: ['docs', doc.id], now: { ...(st.docs[doc.id] || {}), ...patch } }], { action: patch.confirmed != null ? 'doc.confirm' : patch.noModel != null ? 'doc.noModel' : 'doc.edit', obj: doc.id, label }, msg);
     return page(
       h('div.tw-head', h('div', h('h1', 'Документы'), h('p.sub', 'Проверьте вид, год, статус и юридический ранг. Ранг решает, чей термин и чьё определение предлагаются по умолчанию.')),
         h('button.btn.primary.big', { disabled: !unconf.length || !canEdit() ? true : null,
           onclick: () => act(unconf.map((x) => ({ path: ['docs', x.id], now: { ...(st.docs[x.id] || {}), confirmed: true } })), { action: 'doc.confirm', obj: '', label: `подтверждены документы: ${unconf.length}` }, `Подтверждено документов: ${unconf.length}.`) },
-          unconf.length ? `Подтвердить все (${unconf.length})` : 'Все документы подтверждены')),
+          unconf.length ? `Подтвердить ${ui.onlyDefs ? 'показанные' : 'все'} (${unconf.length})` : (ui.onlyDefs ? 'Показанные подтверждены' : 'Все документы подтверждены'))),
+      all.some((x) => !useful(x)) ? h('label.tw-f.row', h('input', { type: 'checkbox', checked: ui.onlyDefs ? true : null, onchange: (ev) => { ui.onlyDefs = ev.target.checked; render(); } }),
+        `Только документы с определениями или текстом (${all.filter(useful).length} из ${all.length}); остальные — ссылочные`) : null,
       h('div.tblwrap', h('table.tbl.tw-docs',
         h('thead', h('tr', h('th', 'Документ'), h('th', 'Вид'), h('th', 'Год'), h('th', 'Статус'), h('th', 'Ранг'), h('th', 'Опр.'), h('th', { 'data-tip': 'Файл в папке «Источник»: DOCX, PDF с текстовым слоем (через Claude), TXT' }, 'Текст'), h('th', { 'data-tip': 'Текст документа не отдаётся модели' }, 'Не отправлять в модель'), h('th', 'Подтверждён'))),
         h('tbody', ...docs.map((x) => {
           const o = st.docs[x.id] || {};
-          const n = t.corpus.definitions.filter((y) => y.doc === x.id).length;
+          const n = nDefs.get(x.id) || 0;
           const status = h('select', { 'aria-label': 'Статус ' + x.code, disabled: canEdit() ? null : true, onchange: (ev) => setDoc(x, { status: ev.target.value }, 'статус ' + x.code) },
             ...Object.entries(STATUSES).map(([k, v]) => h('option', { value: k, selected: x.status === k ? true : null }, v)));
           const rank = h('input', { type: 'number', min: '1', max: '9', value: String(x.rank), 'aria-label': 'Ранг ' + x.code, style: { width: '56px' }, disabled: canEdit() ? null : true,
@@ -555,7 +562,7 @@ export function makeTermUI(d) {
       const doc = t.idx.docs.get(x.doc);
       const parts = x !== first && first ? diffWords(x.text.ru, first.text.ru) : null;
       return h('article.cx-def',
-        h('div.cx-src', h('b', x.docCode), x.clause ? ', п. ' + x.clause : '', ` · ${doc.year || 'год?'} · ранг ${doc.rank} · ${STATUSES[doc.status] || doc.status}`,
+        h('div.cx-src', h('span', h('b', x.docCode), x.clause ? ', п. ' + x.clause : ''), h('span', `· ${doc.year || 'год не указан'} · ранг ${doc.rank} · ${STATUSES[doc.status] || doc.status}`),
           prof.get(x.doc) && prof.get(x.doc) === dom ? h('span.pill', { 'data-tip': 'Профильный документ домена. Приоритета не даёт — подсказка для выбора.' }, 'профильный для домена') : null),
         h('div', h('b', x.label.ru), x.label.kk ? h('span.sub', ' · kk: ' + x.label.kk) : null, x.label.en ? h('span.sub', ' · en: ' + x.label.en) : null),
         h('div.cx-text', ...(parts ? parts.map((p) => (p.same ? p.w : h('mark', p.w))) : [x.text.ru || h('em.sub', 'определения нет')])),
@@ -594,7 +601,8 @@ export function makeTermUI(d) {
         p.byModel ? h('span.pill', 'отметка модели') : null, p.status !== 'open' ? h('span.pill', p.closedBy === 'decision' ? 'закрыта решением' : 'закрыта: ' + (p.closedNote || 'не проблема')) : null),
       h('p', p.text),
       full && p.concepts.length ? h('div.tw-plinks', ...p.concepts.map((c) => { const e = t.idx.concepts.get(c); return e ? h('button.linkbtn', { onclick: () => openConcept(c) }, '«' + e.display + '»') : null; })) : null,
-      h('div.tw-acts', p.code === 'Д3' && p.status === 'open' ? h('button.btn.primary', { disabled: canEdit() ? null : true, onclick: () => mergeConcepts(p.concepts) }, 'Объединить понятия') : null, closeBtn));
+      // для Д3 оба исхода равноправны: сходство текстов — только повод сравнить
+      h('div.tw-acts', p.code === 'Д3' && p.status === 'open' ? h('button.btn', { disabled: canEdit() ? null : true, onclick: () => mergeConcepts(p.concepts) }, 'Это одно понятие — объединить') : null, closeBtn));
   }
 
   function closeProblem(p) {
@@ -1229,7 +1237,16 @@ export function makeTermUI(d) {
           h('button.btn.primary.big', { disabled: i < list.length - 1 ? null : true, onclick: () => { c.sel = list[i + 1].id; render(); } }, 'Следующая →')),
         problemItem(cur, true),
         h('div.cx-pair', ...cur.defs.slice(0, 6).map((id) => { const x = t.idx.defs.get(id); if (!x) return null; const doc = t.idx.docs.get(x.doc);
-          return h('article.cx-def', h('div.cx-src', h('b', x.docCode), x.clause ? ', п. ' + x.clause : '', ` · ранг ${doc.rank} · ${STATUSES[doc.status]}`), h('div', h('b', x.label.ru)), h('div.cx-text', x.text.ru || h('em.sub', 'нет текста'))); })),
+          // различающиеся слова подсвечены относительно соседнего определения пары
+          const other = cur.defs.length === 2 ? t.idx.defs.get(cur.defs[cur.defs[0] === id ? 1 : 0]) : null;
+          const parts = other && other.text.ru && x.text.ru ? diffWords(x.text.ru, other.text.ru) : null;
+          return h('article.cx-def', h('div.cx-src', h('span', h('b', x.docCode), x.clause ? ', п. ' + x.clause : ''), h('span', `· ранг ${doc.rank} · ${STATUSES[doc.status]}`)), h('div', h('b', x.label.ru)),
+            h('div.cx-text', ...(parts ? parts.map((pp) => (pp.same ? pp.w : h('mark', pp.w))) : [x.text.ru || h('em.sub', 'нет текста')]))); })),
+        cur.defs.length === 2 && ['Д2', 'Д3'].includes(cur.code) ? (() => {
+          const [a, b] = cur.defs.map((id) => t.idx.defs.get(id));
+          const same = a && b && foldText(a.text.ru) === foldText(b.text.ru);
+          return h('p.sub', same ? 'Тексты определений совпадают дословно.' : 'Подсвечены слова, которых нет в другом определении пары.');
+        })() : null,
         h('div.tw-acts', ...cur.concepts.map((id) => { const e = t.idx.concepts.get(id); return e ? h('button.btn', { onclick: () => openConcept(id) }, `Открыть «${e.display}»`) : null; })))
         : emptyNote(c.status === 'open' ? 'Открытых проблем нет' : 'Ничего не найдено', c.status === 'open' ? 'Под фильтр не попала ни одна открытая проблема. Коллизии с доказательством — на вкладке «Коллизии».' : 'Измените фильтры.');
       return h('div.tw-split', left, h('div.tw-runview', center));

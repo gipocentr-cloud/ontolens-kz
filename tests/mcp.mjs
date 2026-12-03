@@ -17,6 +17,16 @@ const DOCX = process.argv[3] || '/mnt/user-data/uploads/30051a5f-TKN_RK_TIMSO.do
 const R = { checks: [] };
 const ok = (name, cond, extra) => { R.checks.push({ name, ok: !!cond, ...(extra !== undefined ? { extra } : {}) }); if (!cond) console.error('FAIL', name, extra !== undefined ? JSON.stringify(extra).slice(0, 600) : ''); };
 
+// неверная папка хранилища — понятная ошибка
+{
+  const t2 = new StdioClientTransport({ command: process.execPath, args: [join(ROOT, 'mcp-dist/server/index.mjs')], env: { ...process.env, ONTOLENS_VAULT: '/tmp/нет-такой-папки' }, stderr: 'pipe' });
+  const c2 = new Client({ name: 't2', version: '1' });
+  await c2.connect(t2);
+  const rr = await c2.callTool({ name: 'list_corpora', arguments: {} });
+  ok('неверная папка хранилища: ошибка называет путь', rr.isError && /Папка хранилища не найдена: .*нет-такой-папки/.test(rr.content[0].text), rr.content[0].text);
+  await c2.close();
+}
+
 // копия хранилища + источники
 const V = '/tmp/ontolens-mcp-vault';
 rmSync(V, { recursive: true, force: true });
@@ -102,11 +112,28 @@ ok('get_concept: определения, проблемы, употреблен�
 const lines = readFileSync(join(VER, 'Источник', 'TKN_RK_TIMSO.docx.txt'), 'utf8').split('\n');
 const lineAktiv = lines.find((l) => /^Актив \(asset\):/.test(l));
 const defText = lineAktiv.split(': ').slice(1).join(': ');
+// текст, который есть в документе, но не в корпусе определений: положение A3G4
+const lineFree = lines.find((l) => /^A3G4 /.test(l)).replace(/^A3G4 /, '');
 r = await call('propose_definitions', { corpus: C, run_id: RUN, doc: tkn.code, items: [
-  { clause: 'тест-1', term_ru: 'актив тестовый', def_ru: defText, quote: defText.slice(0, 40), confidence: 'high' },
+  { clause: 'тест-1', term_ru: 'актив тестовый', def_ru: lineFree, quote: lineFree.slice(0, 40), confidence: 'high' },
   { clause: 'тест-2', term_ru: 'выдуманный термин', def_ru: 'определение, которого нет в тексте документа', confidence: 'high' },
 ] });
 ok('propose_definitions: текст из документа проходит, выдуманный — отсеян с причиной', !r.err && r.data.items[0].ok && !r.data.items[1].ok && /нет в тексте документа/.test(r.data.items[1].errors.join()), r.data.items);
+
+// доработки 03.12: дубль, путь Windows, оглавление и поиск, определения в очереди
+r = await call('propose_definitions', { corpus: C, run_id: RUN, doc: tkn.code, items: [{ clause: '9.9', term_ru: 'Актив', def_ru: defText }] });
+ok('дубль: определение, которое уже есть в корпусе (другой пункт), отсеяно', !r.data.items[0].ok && /уже есть/.test(r.data.items[0].errors.join()), r.data.items);
+r = await call('get_document_text', { corpus: C, doc: 'Источник\\TKN_RK_TIMSO.docx', limit: 1000 });
+ok('путь с обратной косой чертой (Windows) распознаётся', !r.err, r.text.slice(0, 150));
+r = await call('get_document_text', { corpus: 'OntoLensF_TIMSO\\261116-TimsoOnt-KZ-v0.2.1', doc: tkn.code, outline: true });
+ok('оглавление документа: разделы, части, приложения с offset', !r.err && r.data.headings.some((x) => /^Приложение 1/.test(x.line)) && r.data.headings.every((x) => Number.isInteger(x.offset)), r.text.slice(0, 300));
+r = await call('get_document_text', { corpus: C, doc: tkn.code, find: 'Термины и определения' });
+ok('поиск в тексте: позиции и пункт', !r.err && r.data.hits >= 2 && Number.isInteger(r.data.items[0].offset), r.text.slice(0, 300));
+const off = r.data.items[r.data.items.length - 1].offset;
+r = await call('get_document_text', { corpus: C, doc: tkn.code, offset: off, limit: 3000 });
+ok('переход к найденному месту по offset', /Термины и определения/.test(r.data.text.slice(0, 200)));
+r = await call('get_queue', { corpus: C, kind: 'domains', limit: 2 });
+ok('очередь по доменам сразу с текстами определений', r.data.items[0].definition_texts && r.data.items[0].definition_texts[0].text.length > 10, r.data.items[0]);
 
 // домены, очередь, повтор
 r = await call('get_queue', { corpus: C, kind: 'domains', limit: 3 });
@@ -166,6 +193,7 @@ ok('файл читается разбором приложения', parseRunFi
 r = await call('propose_domain', { corpus: C, run_id: RUN, items: [{ concept: first.id, domain: 'D01' }] });
 ok('в завершённый запуск писать нельзя', r.err && /завершён/.test(r.text));
 
+ok('временных файлов записи не осталось', !readdirSync(join(VER, 'work', 'proposals')).some((f) => /\.tmp-/.test(f)) && !readdirSync(join(VER, 'Источник')).some((f) => /\.tmp-/.test(f)));
 await client.close();
 mkdirSync(OUT, { recursive: true });
 cpSync(join(VER, 'work', 'proposals', RUN + '.json'), join(OUT, 'mcp-run.json'));

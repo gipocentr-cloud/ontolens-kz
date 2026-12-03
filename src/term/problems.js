@@ -34,7 +34,8 @@ const CLOSED_BY_DECISION = new Set(['Д1', 'Д2', 'Д4', 'Т0', 'Т2', 'Т3', '�
 
 const LIVE = (doc) => doc && doc.status !== 'replaced' && doc.status !== 'cancelled';
 const isAbbr = (t) => /^[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ0-9][A-ZА-ЯЁӘҒҚҢӨҰҮҺІ0-9\-]{1,9}$/.test(String(t).trim());
-const NEG = /^\s*(не|ни)\s|\bне\s+являющ|\bне\s+относящ/i;
+// \b в JS не работает с кириллицей — граница слова через просмотр назад
+const NEG = /^\s*(не|ни)\s|(?<![а-яёa-z])не\s+(являющ|относящ)/i;
 const REQ = /(^|[^а-яё])(долж(ен|на|но|ны)|не допускается|запрещается|следует|необходимо|обязан[аоы]?)([^а-яё]|$)/i;
 
 /**
@@ -164,7 +165,7 @@ export function findProblems(corpus, idx, st, opts = {}) {
   for (const [key, { sim, a, b }] of pairs) {
     const [c1, c2] = key.split('|');
     add('Д3', { id: `Д3:${key}`, concepts: [c1, c2], defs: [a.id, b.id], docs: [a.doc, b.doc], sim,
-      text: `«${a.label.ru}» (${a.docCode}) и «${b.label.ru}» (${b.docCode}): совпадает ${Math.round(sim * 100)} % значимых слов определений. Если это одно понятие — объедините.` });
+      text: `«${a.label.ru}» (${a.docCode}) и «${b.label.ru}» (${b.docCode}): совпадает ${Math.round(sim * 100)} % значимых слов определений. Сравните различающиеся слова: одно это понятие или разные.` });
   }
 
   // ---------------- отметки модели, принятые человеком

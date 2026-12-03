@@ -78,8 +78,14 @@ export function checkItem(it, ctx) {
       if (it.quote && !has(def, it.quote)) err.push('Цитаты нет в тексте определения.');
       if (doc && ctx.docText && ctx.docText.get(doc.id) && def && !has(ctx.docText.get(doc.id), def)) err.push(`Текста определения нет в тексте документа ${doc.code}.`);
       if (doc && term) {
-        const dup = idx.list.some((e) => e.defs.some((d) => d.doc === doc.id && termKey(d.label.ru) === termKey(term) && (d.clause || '') === String(it.clause || '')));
-        if (dup) err.push(`В ${doc.code}${it.clause ? ', п. ' + it.clause : ''} термин «${term}» уже есть.`);
+        // уже в корпусе: тот же документ и термин (любой пункт) или тот же текст определения
+        const fd = foldText(def);
+        let same = null;
+        for (const e of idx.list) for (const d of e.defs) {
+          if (d.doc !== doc.id) continue;
+          if (termKey(d.label.ru) === termKey(term) || (fd && foldText(d.text.ru) === fd)) { same = d; break; }
+        }
+        if (same) err.push(`В ${doc.code} это определение уже есть: «${same.label.ru}»${same.clause ? ', п. ' + same.clause : ''}.`);
       }
       break;
     }

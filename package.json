@@ -11,7 +11,7 @@
     "test:platform": "node tests/platform.mjs && node tests/loader.mjs",
     "test:term": "node tests/term-logic.mjs && node tests/term-ui.mjs",
     "build:mcp": "node build/make_mcp.mjs",
-    "test:mcp": "node build/make_mcp.mjs && node tests/mcp.mjs"
+    "test:mcp": "node build/make_mcp.mjs && node tests/mcp-win-paths.mjs && node tests/mcp.mjs"
   },
   "license": "MIT",
   "dependencies": {

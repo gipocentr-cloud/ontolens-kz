@@ -27,7 +27,7 @@ import {
   treeFromFileList, readText, WORK_DIR, DIRECTION_PREFIX,
 } from './core/vault.js';
 
-const VERSION = '3.2.1 · 261201';
+const VERSION = '3.2.1 · 261203';
 
 // --------------------------------------------------------------------------
 //  Мини-DOM
@@ -2487,7 +2487,12 @@ function makeTermStore(hash) {
 const termDeps = { h, S, render: () => render(), toast: (...a) => toast(...a), download: (...a) => download(...a), csv, dateSlug, modal,
   makeStore: makeTermStore,
   who: () => S.review.expert || loadPref('expert', '') || 'редактор',
-  title: () => (S.vault.current ? `${S.vault.current.dir.label} · ${S.vault.current.ver.name}` : (S.files[0] || 'корпус')),
+  title: () => {
+    if (S.vault.current) return `${S.vault.current.dir.label} · ${S.vault.current.ver.name}`;
+    // вне хранилища — имя глоссария, а не листа документов
+    const g = S.files.filter((f) => !/document|документ/i.test(f));
+    return (g[0] || S.files[0] || 'корпус').replace(/\.(csv|tsv|xlsx|ttl)$/i, '') + (g.length > 1 ? ` и ещё ${g.length - 1}` : '');
+  },
   versionName: () => (S.vault.current ? S.vault.current.ver.name : ''),
   inVault: () => !!(S.vault.current && !S.vault.readOnly),
   readProposalFiles: () => (S.vault.current ? readProposalFiles(S.vault.current.ver) : Promise.resolve([])),

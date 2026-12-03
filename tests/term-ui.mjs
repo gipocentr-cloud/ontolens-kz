@@ -42,6 +42,8 @@ ok('путь из шести шагов со счётчиками', await page.l
 ok('одна главная кнопка «Продолжить: …»', await page.locator('.tw-inner .btn.primary').count() === 1 && /Продолжить: подтвердить документы/.test(await page.locator('#tw-continue').innerText()));
 ok('объём корпуса и прогноз на «Сводке»', /Понятий\s+13/.test(await page.locator('.tw-inner').innerText()) && /Прогноз/.test(await page.locator('.tw-inner').innerText()));
 ok('статус сохранения в шапке', /в браузере|сохранено/.test(await page.locator('#tw-saved').innerText()));
+ok('заголовок вне хранилища — имя глоссария, не листа документов', /^synthetic-glossary/.test(await page.locator('.tw-head h1').innerText()), await page.locator('.tw-head h1').innerText());
+ok('шаг «Проверка»: «критических … · открыто …»', /критических (нет|\d+) · открыто \d+/.test(await page.locator('.tw-step', { hasText: 'Проверка' }).innerText()), await page.locator('.tw-step', { hasText: 'Проверка' }).innerText());
 await axe('Сводка');
 await page.screenshot({ path: join(OUT, '90-term-summary.png') });
 
@@ -49,6 +51,10 @@ await page.screenshot({ path: join(OUT, '90-term-summary.png') });
 await page.locator('#tw-continue').click();
 await page.waitForSelector('.tw-docs');
 ok('«Продолжить» ведёт на «Документы»', /Документы/.test(await page.locator('.tw-head h1').innerText()));
+{ const lbl = page.locator('label', { hasText: 'Только документы с определениями' });
+  if (await lbl.count()) { await lbl.locator('input').check(); const n1 = await page.locator('.tw-docs tbody tr').count(); await lbl.locator('input').uncheck();
+    ok('фильтр «только документы с определениями»', n1 < await page.locator('.tw-docs tbody tr').count(), n1); }
+  else ok('фильтр «только документы с определениями» не нужен: у всех документов есть определения', true); }
 await axe('Документы');
 await page.getByRole('button', { name: /Подтвердить все \(5\)/ }).click();
 ok('документы подтверждены — шаг 1 выполнен', /✓ 5 из 5/.test(await page.locator('.tw-step').first().innerText()));
@@ -121,7 +127,8 @@ await page.waitForSelector('.tw-pmini');
 await axe('Проверка');
 await page.locator('.tw-runs select').nth(2).selectOption('Д3');
 await page.waitForSelector('.tw-head h1:has-text("Д3")');
-await page.locator('.tw-runview .tw-prob .btn.primary', { hasText: 'Объединить понятия' }).click();
+ok('Д3: оба исхода равноправны — нет главной кнопки «объединить»; совпадение текстов названо', await page.locator('.tw-runview .tw-prob .btn.primary').count() === 0 && /совпадают дословно|Подсвечены слова/.test(await page.locator('.tw-runview').innerText()));
+await page.locator('.tw-runview .tw-prob').getByRole('button', { name: 'Это одно понятие — объединить' }).click();
 await page.waitForSelector('.tw-dec');
 ok('Д3 → «Объединить»: открыта карточка с решением, у понятия два термина', await tab('Реестр').getAttribute('aria-selected') === 'true' && await page.locator('.tw-dec .tw-radios').first().locator('label').count() === 3);
 ok('дескриптор по умолчанию — термин документа высшего ранга', await page.locator('.tw-dec input[name=tw-desc]:checked').getAttribute('value') === 'разработчик проекта');

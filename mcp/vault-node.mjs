@@ -3,7 +3,7 @@
  * Тот же формат, что у приложения (ТЗ 3.2, 9.1). Сервер пишет только предложения (work\proposals\)
  * и извлечённый текст документов (…\Источник\<файл>.txt).
  */
-import { readFile, writeFile, readdir, stat, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, readdir, stat, mkdir, rename } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute, extname, basename, dirname } from 'node:path';
 import { corpusFromFiles } from '../src/corpus/glossary.js';
 import { normalizeState } from '../src/term/state.js';
@@ -23,12 +23,16 @@ export function vaultRoot() {
   return resolve(v);
 }
 
-/** Путь внутри хранилища; всё, что выходит за него, — отказ. */
-export function inside(root, p) {
-  const abs = resolve(root, p);
-  const rel = relative(root, abs);
-  if (rel === '' ) return abs;
-  if (rel.startsWith('..') || isAbsolute(rel)) throw new Error(`Путь вне хранилища: ${p}`);
+/** Путь из аргумента: обратная косая черта Windows → прямая, без лишних пробелов. */
+export const normPath = (p) => String(p || '').trim().replace(/\\/g, '/').replace(/\/+/g, '/');
+
+/** Путь внутри хранилища; всё, что выходит за него, — отказ. pathmod — для проверки правил Windows (path.win32). */
+export function inside(root, p, pathmod = null) {
+  const R = pathmod ? pathmod.resolve : resolve, Rel = pathmod ? pathmod.relative : relative, Abs = pathmod ? pathmod.isAbsolute : isAbsolute;
+  const abs = R(root, p);
+  const rel = Rel(root, abs);
+  if (rel === '') return abs;
+  if (rel.startsWith('..') || Abs(rel)) throw new Error(`Путь вне хранилища: ${p}`);
   return abs;
 }
 
@@ -39,6 +43,7 @@ const isDir = async (p) => { try { return (await stat(p)).isDirectory(); } catch
 /** Версии с корпусом: …\OntoLensF_*\<версия>\corpus\*.csv. Новые сверху. */
 export async function listCorpora(root) {
   const out = [];
+  if (!(await isDir(root))) throw new Error(`Папка хранилища не найдена: ${root}. Проверьте путь в настройках расширения OntoLens.`);
   for (const d of await readdir(root).catch(() => [])) {
     if (!d.startsWith(DIR_PREFIX) || !(await isDir(join(root, d)))) continue;
     const vers = [];
@@ -57,8 +62,8 @@ export async function listCorpora(root) {
 /** «OntoLensF_TIMSO/261116-…-v0.2.1», имя версии или имя направления (тогда — последняя версия). */
 export async function resolveCorpus(root, ref) {
   const all = await listCorpora(root);
-  if (!all.length) throw new Error('В хранилище нет версий с корпусом (папка corpus\\ с CSV).');
-  const r = String(ref || '').replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!all.length) throw new Error(`В хранилище ${root} нет версий с корпусом: ожидается OntoLensF_<направление>\\<версия>\\corpus\\*.csv.`);
+  const r = normPath(ref).replace(/\/+$/, '');
   const hit = all.find((x) => x.ref === r) || all.find((x) => x.version === r) || all.find((x) => x.direction === r && x.latest)
     || all.find((x) => x.direction === DIR_PREFIX + r && x.latest);
   if (!hit) throw new Error(`Корпус «${ref}» не найден. Есть: ${all.map((x) => x.ref).join('; ')}`);
@@ -79,8 +84,17 @@ export async function loadCorpus(root, ref) {
   if (prev && prev.key === key) { await refreshRuns(prev); return prev; }
   const base = corpusFromFiles(files, { name: c.version });
   let st = {};
-  const dec = await readText(join(c.dir, WORK_DIR, 'decisions.json'));
-  const dom = await readText(join(c.dir, WORK_DIR, 'domains.json'));
+  // приложение может писать файл в этот момент — несколько попыток прочитать целый JSON
+  const readJson = async (name) => {
+    for (let k = 0; k < 3; k++) {
+      const t = await readText(join(c.dir, WORK_DIR, name));
+      if (t == null) return null;
+      try { JSON.parse(t); return t; } catch (e) { await new Promise((r) => setTimeout(r, 150)); }
+    }
+    return readText(join(c.dir, WORK_DIR, name));
+  };
+  const dec = await readJson('decisions.json');
+  const dom = await readJson('domains.json');
   try { if (dec) st = { ...(JSON.parse(dec).state || {}) }; } catch (e) { throw new Error('work\\decisions.json повреждён: ' + e.message); }
   try { if (dom) Object.assign(st, JSON.parse(dom).state || {}); } catch (e) { throw new Error('work\\domains.json повреждён: ' + e.message); }
   const state = normalizeState(st);
@@ -148,7 +162,7 @@ export async function documentLines(root, L, docId) {
     if (cached != null && src && cst && cst.mtimeMs >= src.mtimeMs) lines = cached.split(/\r?\n/);
     else {
       lines = await extractLines(abs);
-      await writeFile(cachePath, lines.join('\n'), 'utf8').catch(() => {});
+      await writeAtomic(cachePath, lines.join('\n')).catch(() => {});
     }
   }
   lines = lines.filter((x) => x.trim());
@@ -198,12 +212,19 @@ export async function docTextMap(root, L) {
   return m;
 }
 
+/** Запись через временный файл и переименование: приложение не увидит недописанный файл. */
+export async function writeAtomic(path, text) {
+  const tmp = path + '.tmp-' + process.pid;
+  await writeFile(tmp, text, 'utf8');
+  await rename(tmp, path);
+}
+
 /** Файл запуска: work\proposals\<id>.json. */
 export async function writeRun(L, run, items) {
   const pd = join(L.c.dir, WORK_DIR, 'proposals');
   await mkdir(pd, { recursive: true });
   const clean = items.map((it) => { const x = { ...it }; for (const k of Object.keys(x)) if (k.startsWith('_')) delete x[k]; return x; });
-  await writeFile(join(pd, run.id + '.json'), JSON.stringify({ format: 'ontolens-proposals/1', run, items: clean }, null, 1), 'utf8');
+  await writeAtomic(join(pd, run.id + '.json'), JSON.stringify({ format: 'ontolens-proposals/1', run, items: clean }, null, 1));
 }
 
 export async function readRun(L, runId) {
