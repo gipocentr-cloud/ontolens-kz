@@ -175,7 +175,7 @@ ok('шапка терминологии: без «Диагностики», «З
 await page.getByRole('button', { name: 'Принять все (2)' }).click();
 await page.waitForTimeout(500);
 prop = await page.locator('.tw-runview').innerText();
-ok('после приёма документов определения доступны: по документу — «Проверить выборку»', !/Ждут приёма документа/.test(prop) && (prop.match(/Проверить выборку/g) || []).length === 2, prop.slice(0, 900));
+ok('после приёма документов определения доступны: сверены машиной, ручной выборки нет (3.2.2)', !/Ждут приёма документа/.test(prop) && !/выборк/i.test(prop) && /Подтвердить все сверенные цитаты \(7\)/.test(prop), prop.slice(0, 1500));
 await shot('05-proposals-docs-accepted');
 const bar = await page.locator('.tw-steps, .tw-stepsbar, nav[aria-label*="Шаги"]').first().innerText().catch(() => '');
 ok('шаг «Термины» не отмечен выполненным, пока определений нет', !/✓ 0 определений/.test(bar), bar);
@@ -206,16 +206,10 @@ const pushRun = async (id) => {
   await page.waitForTimeout(300);
 };
 
-// 6. выборочная проверка и приём определений
-for (const doc of ['СН-С 2.03-30-2024', 'СНиП-С II-7-81']) {
-  await page.locator('.tw-pgroup', { hasText: 'Определение из документа: ' + doc }).getByRole('button', { name: /Проверить выборку/ }).click();
-  await page.waitForTimeout(200);
-  if (doc.startsWith('СН-')) await shot('06-sample-check');
-  for (const b of await page.getByRole('button', { name: 'Верно', exact: true }).all()) await b.click();
-  await page.getByRole('button', { name: 'Готово — к принятию' }).click();
-  await page.locator('.tw-pgroup', { hasText: 'Определение из документа: ' + doc }).getByRole('button', { name: /Принять все прошедшие проверку/ }).click();
-  await page.waitForTimeout(300);
-}
+// 6. приём определений: машинная сверка цитат (3.2.2) — одной кнопкой
+await page.getByRole('button', { name: /Подтвердить все сверенные цитаты \(7\) и перейти к доменам/ }).click();
+await page.waitForTimeout(300);
+ok('3.2.2: после подтверждения открыт шаг «Домены»', await page.locator('.tw-dtree').count() === 1);
 await shot('07-definitions-accepted');
 let steps = await page.locator('.tw-steps').innerText();
 ok('шаг 2 «Термины» выполнен: 7 определений', /2 Термины\s*✓ 7/.test(steps), steps);
