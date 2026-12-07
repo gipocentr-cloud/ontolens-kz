@@ -46,7 +46,10 @@ ok('30 контрольных понятий найдены', ctrl.length === 30
 ok('ложных срабатываний на контрольных понятиях — 0', !falsePos.length, falsePos);
 const counts = {};
 for (const p of probs.list) counts[p.code] = (counts[p.code] || 0) + 1;
-ok('лишних срабатываний сверх заложенного нет', Object.entries(counts).every(([c, n]) => n <= (S.expect[c] || []).length * 2 + (c === 'Т0' ? 0 : 0)), counts);
+// K1: один термин в двух документах с разными по существу определениями — заложено в случаях Т3 и Т4 (по 3)
+const expK1 = probs.list.filter((p) => p.code === 'K1').every((p) => [...S.expect['Т3'], ...S.expect['Т4']].some((t) => p.text.includes('«' + t + '»')));
+ok('K1 только там, где заложено расхождение по существу (Т3, Т4)', expK1 && counts.K1 === 6, probs.list.filter((p) => p.code === 'K1').map((p) => p.text));
+ok('лишних срабатываний сверх заложенного нет', Object.entries(counts).every(([c, n]) => c === 'K1' || n <= (S.expect[c] || []).length * 2), counts);
 
 // ---------------------------------------------------------------- предложения: 20 заведомо неверных
 const schemeCodes = new Set(ctx.state.scheme.items.map((x) => x.code));
@@ -224,6 +227,23 @@ ok('журнал только дополняется: возврат — нов�
   const q = 'элемент';
   const f = ix.list.filter((e) => e.terms.some((t) => t.text.includes(q)) && !(e.assign && e.assign.main));
   ok('фильтр реестра на 5 000 понятий — до 0,3 с', performance.now() - tf < 300, { ms: Math.round(performance.now() - tf), n: f.length });
+}
+
+{ // заголовки и пункты (пилот на Windows, 03.12)
+  const { clausesOf, clauseAt, headingsOf } = await import('../src/term/extract.js');
+  const L = ['Часть D5 Модели', 'D5D42 Последний пункт части.', 'текст пункта', 'Часть D6 Среда общих данных (CDE)', 'D6O1 Первый пункт.',
+    'Приложение 1 (обязательное) Термины и определения', 'Часть цифровой модели (A1G8)', 'Среда общих данных (CDE): рамочная система.', 'Приложение 2 устанавливает соответствие.'];
+  const cl = clausesOf(L), hd = headingsOf(L);
+  ok('заголовок «Часть D6» закрывает пункт D5D42', clauseAt(L, 3, cl, hd) === 'ч. D6' && clauseAt(L, 2, cl, hd) === 'D5D42');
+  ok('определение в приложении относится к «прил. 1», а не к последнему пункту', clauseAt(L, 7, cl, hd) === 'прил. 1', clauseAt(L, 7, cl, hd));
+  ok('«Часть цифровой модели…» и предложение с точкой — не заголовки', hd.length === 3, hd.map((h) => h.line));
+}
+
+{ // MD: встроенный HTML, ссылки, атрибуты pandoc, экранирование (пилот 06.12: ТКН в MD)
+  const { mdToLines, clausesOf } = await import('../src/term/extract.js');
+  const L = mdToLines('> [Часть D6 Среда общих данных (CDE) 91](#часть-d6)\n\n<span class="mark">**B1D1** При выборе решения</span>\n\n[**C4D4**]{.mark} Текст пункта.\n\n3\\.1 термин: определение[^1]\\\n\n![схема](img.png)');
+  ok('MD: ссылки, HTML-выделение, атрибуты pandoc и сноски сняты', L[0] === 'Часть D6 Среда общих данных (CDE) 91' && L[1] === 'B1D1 При выборе решения' && L[2] === 'C4D4 Текст пункта.' && L[3] === '3.1 термин: определение' && L[4] === '[ИЗОБРАЖЕНИЕ: схема]', L);
+  ok('MD: пункты B1D1, C4D4, 3.1 распознаны', clausesOf(L).map((c) => c.clause).join() === 'B1D1,C4D4,3.1', clausesOf(L));
 }
 
 writeFileSync(join(OUT, 'term-logic-report.json'), JSON.stringify(R, null, 1));

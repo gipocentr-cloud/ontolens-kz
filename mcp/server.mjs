@@ -5,24 +5,33 @@
  *
  * Запуск: node server/index.mjs (stdio). Папка хранилища — переменная ONTOLENS_VAULT.
  */
+import { sourceText } from '../src/term/verify.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { join } from 'node:path';
 import {
-  vaultRoot, inside, listCorpora, loadCorpus, refreshRuns, sourceFiles, docFile, documentLines, extractLines, textIndexOf, docTextMap,
+  vaultRoot, inside, fileLines, listCorpora, EMPTY_HINT, loadCorpus, refreshRuns, sourceFiles, docFile, documentLines, extractLines, textIndexOf, docTextMap,
   writeRun, readRun, nextRunId, checkItem, signature, SOURCE_DIR, normPath, writeAtomic,
 } from './vault-node.mjs';
 import { findConcept, findDoc, needsDecision, volume } from '../src/term/build.js';
 import { PROBLEM_TITLES, SEVERITY, worstOf } from '../src/term/problems.js';
 import { DECISION_STATUS, ascriptorsOf } from '../src/term/decisions.js';
 import { KIND_RU } from '../src/term/proposals.js';
-import { textRange, clausesOf } from '../src/term/extract.js';
+import { textRange, clausesOf, clauseAt, headingsOf } from '../src/term/extract.js';
 import { findTerm } from '../src/term/usage.js';
 import { foldText } from '../src/corpus/normalize.js';
 import { STATUSES } from '../src/corpus/glossary.js';
 
-export const SERVER_VERSION = '3.2.1+261203';
+/** Строка вида «[3.1] термин: определение» или старого вида «термин - определение;» (короткий термин). */
+export function isDefinitionLine(l) {
+  if (/^(Примечание|Пример|Note)/i.test(l)) return false;
+  if (/^[^:]{2,120}\s*(\([^)]*\))?\s*:\s+\S/.test(l)) return true;
+  const m = /^(?:\d+(?:\.\d+)*\.?\s+)?([^-–—:]{2,80}?)\s+[-–—]\s+\S.*[.;]$/.exec(l);
+  return !!m && m[1].trim().split(/\s+/).length <= 6;
+}
+
+export const SERVER_VERSION = '3.2.26120702';
 const NO_MODEL = '[текст не передаётся: у документа отметка «не отправлять в модель»]';
 
 const ok = (data) => ({ content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data, null, 1) }] });
@@ -66,7 +75,7 @@ export function makeServer() {
 
   // ======================================================== чтение
   server.registerTool('list_corpora', { title: 'Корпуса в хранилище', description: 'Версии с корпусом (corpus\\*.csv) в хранилище. Новые версии направления — первыми.', inputSchema: {},
-    annotations: { readOnlyHint: true } }, wrap(async () => ({ vault: root, corpora: await listCorpora(root) })));
+    annotations: { readOnlyHint: true } }, wrap(async () => { const corpora = await listCorpora(root); return corpora.length ? { server_version: SERVER_VERSION, vault: root, corpora } : { server_version: SERVER_VERSION, vault: root, corpora, hint: EMPTY_HINT }; }));
 
   server.registerTool('corpus_summary', { title: 'Сводка корпуса', description: 'Шаги работы и счётчики, объём, схема доменов, документы с отметкой «не отправлять в модель», запуски предложений.',
     inputSchema: { corpus: corpusArg }, annotations: { readOnlyHint: true } }, wrap(async ({ corpus }) => {
@@ -125,12 +134,10 @@ export function makeServer() {
       for (const l of lines) { pos.push(at); at += l.length + 1; }
       const cl = clausesOf(lines);
       const clStart = new Set(cl.map((c) => c.start));
-      const clauseAtLine = (i) => { let c = ''; for (const x of cl) { if (x.start <= i) c = x.clause; else break; } return c; };
+      const hd = headingsOf(lines);
+      const clauseAtLine = (i) => clauseAt(lines, i, cl, hd);
       if (outline) {
-        const heads = [];
-        lines.forEach((l, i) => {
-          if (!clStart.has(i) && l.length < 200 && /^(Раздел|Часть|Глава|Приложение|Section|Part|Annex|Schedule)(?=[\s.:]|$)/i.test(l)) heads.push({ offset: pos[i], line: l });
-        });
+        const heads = hd.filter((h) => !clStart.has(h.start)).map((h) => ({ offset: pos[h.start], line: h.line }));
         return { document: label, chars: at, clauses_found: cl.length, headings: heads.slice(0, 300), clauses_first: cl.slice(0, 30).map((c) => c.clause),
           note: 'Текст раздела: get_document_text с offset заголовка или from_clause/to_clause. Оглавление в начале документа тоже попадает в заголовки — берите вторые вхождения.' };
       }
@@ -258,7 +265,8 @@ export function makeServer() {
     if (R.run.finished) throw new Error(`Запуск ${runId} уже завершён. Начните новый через start_run.`);
     const docText = await docTextMap(root, L);
     const schemeCodes = new Set(L.state.scheme.items.map((x) => x.code));
-    const ctx = { idx: L.idx, st: L.state, decided: new Map(L.decided), schemeCodes, runId, docText };
+    for (const [k, pd] of L.pendingDocs) if (pd.file) { try { docText.set('pending:' + k, sourceText(await fileLines(root, L, pd.file))); } catch (e) { /* нет файла */ } }
+    const ctx = { idx: L.idx, st: L.state, decided: new Map(L.decided), schemeCodes, runId, docText, pendingDocs: L.pendingDocs, allowPendingDocs: true };
     const seen = new Set(R.items.map((x) => x.id));
     const res = [];
     let n = R.items.length;
@@ -290,7 +298,7 @@ export function makeServer() {
     return { run_id: id, file: `${L.c.ref}/work/proposals/${id}.json` };
   }));
 
-  server.registerTool('finish_run', { title: 'Завершить запуск', description: 'Завершить запуск. Для извлечённых определений сверяет их число со строками вида «термин: определение» в тексте документа.',
+  server.registerTool('finish_run', { title: 'Завершить запуск', description: 'Завершить запуск. Для извлечённых определений сверяет их число со строками вида «термин: определение» и «термин – определение» в тексте документа (в том числе документа, ещё не принятого редактором).',
     inputSchema: { corpus: corpusArg, run_id: runArg, note: z.string().optional() } }, wrap(async ({ corpus, run_id, note }) => {
     const L = await loadCorpus(root, corpus);
     const R = await readRun(L, run_id);
@@ -303,10 +311,11 @@ export function makeServer() {
     const recon = [];
     for (const [code, n] of Object.entries(byDoc)) {
       const d = findDoc(L.idx, code);
-      const lines = d ? await documentLines(root, L, d.id).catch(() => null) : null;
+      const pd = d ? null : L.pendingDocs.get(foldText(code));
+      const lines = d ? await documentLines(root, L, d.id).catch(() => null) : pd && pd.file ? await fileLines(root, L, pd.file).catch(() => null) : null;
       if (!lines) continue;
-      const cand = lines.filter((l) => /^[^:]{2,120}\s*(\([^)]*\))?\s*:\s+\S/.test(l) && !/^(Примечание|Пример|Note)/i.test(l)).length;
-      recon.push({ doc: code, proposed: n, lines_term_colon_definition: cand, note: cand && Math.abs(cand - n) > Math.max(2, cand * 0.1) ? 'Число заметно расходится — проверьте пропуски или лишнее.' : undefined });
+      const cand = lines.filter(isDefinitionLine).length;
+      recon.push({ doc: code, proposed: n, lines_term_definition: cand, note: cand && Math.abs(cand - n) > Math.max(2, cand * 0.1) ? 'Число заметно расходится — проверьте пропуски или лишнее.' : undefined });
     }
     return { run_id, items: R.items.length, failed_check: R.items.filter((x) => x.check_errors).length, by_kind: R.items.reduce((m, x) => ({ ...m, [KIND_RU[x.kind] || x.kind]: (m[KIND_RU[x.kind] || x.kind] || 0) + 1 }), {}), reconciliation: recon };
   }));

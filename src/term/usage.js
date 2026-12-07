@@ -4,7 +4,7 @@
  * Ограничение: основы — грубая морфология, на составных терминах и омонимах возможны ошибки.
  */
 import { stem } from '../corpus/normalize.js';
-import { clausesOf, clauseAt } from './extract.js';
+import { clausesOf, clauseAt, headingsOf } from './extract.js';
 
 const WORD = /[0-9a-zа-яёәғқңөұүһі]+/gi;
 
@@ -16,7 +16,7 @@ export function textIndex(lines) {
   });
   const byStem = new Map();
   toks.forEach((t, i) => { (byStem.get(t.s) || byStem.set(t.s, []).get(t.s)).push(i); });
-  return { lines, toks, byStem, clauses: clausesOf(lines) };
+  return { lines, toks, byStem, clauses: clausesOf(lines), heads: headingsOf(lines) };
 }
 
 const termStems = (term) => [...String(term).matchAll(WORD)].map((m) => stem(m[0].toLowerCase())).filter(Boolean);
@@ -40,7 +40,7 @@ export function findTerm(ix, term, maxHits = 5) {
       const t0 = ix.toks[i], t1 = ix.toks[i + ts.length - 1];
       const line = ix.lines[t0.line];
       const a = Math.max(0, t0.at - 60), b = Math.min(line.length, t1.at + t1.len + 60);
-      hits.push({ clause: clauseAt(ix.lines, t0.line, ix.clauses), snippet: (a > 0 ? '…' : '') + line.slice(a, b) + (b < line.length ? '…' : '') });
+      hits.push({ clause: clauseAt(ix.lines, t0.line, ix.clauses, ix.heads), snippet: (a > 0 ? '…' : '') + line.slice(a, b) + (b < line.length ? '…' : '') });
     }
   }
   return { count, hits };

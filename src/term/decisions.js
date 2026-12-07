@@ -40,7 +40,8 @@ export function validateDecision(dec, e, idx) {
       if (termKey(o.decision.descriptor.ru) === k) errors.push(`«${ru}» уже дескриптор понятия «${o.display}».`);
     }
   }
-  const unmarked = e.terms.filter((t) => t.key !== k && !(d.others && d.others[t.key]));
+  const sk = d.descriptor && d.descriptor.short ? termKey(d.descriptor.short) : '';
+  const unmarked = e.terms.filter((t) => t.key !== k && t.key !== sk && !(d.others && d.others[t.key]));
   if (unmarked.length) errors.push(`Не отмечены термины: ${unmarked.map((t) => '«' + t.text + '»').join(', ')}.`);
   const def = d.definition || {};
   if (def.mode === 'doc' && !e.defs.some((x) => x.id === def.def)) errors.push('Не выбрано принятое определение.');

@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OntoLens: гайд по терминологии</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Source+Serif+4:opsz,wght@8..60,600;8..60,700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: рабочая инструкция — спокойно, по шагам, вывод сначала.
+   IDEA: инструкция к прибору — путь из шагов с номерами, у каждого шага снимок экрана и действие.
+   PICTURE: схема «вы — Claude — хранилище» с шестью шагами в первом экране.
+   COLOUR and TYPE: цвета самого приложения — почти чёрная шапка, оранжевый акцент RU, бирюзовые рамки; заголовки Source Serif, текст Inter.
+   LAYOUT: колонка текста до 900px, снимки на всю колонку, строка ссылок на разделы. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f2ee,#16171a);--paper:light-dark(#ffffff,#1f2125);--ink:light-dark(#1b1c1e,#e9e7e3);--mut:light-dark(#62656b,#a2a5ab);--line:light-dark(#dcd8d0,#34373d);--acc:#d4521a;--teal:light-dark(#1f6f74,#5fb8bd);--head:#17181a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,"Segoe UI",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Source Serif 4",Georgia,serif;line-height:1.15;text-wrap:balance;margin:0}
+h2{font-size:30px;margin:0 0 12px}h3{font-size:20px;margin:26px 0 8px}
+.wrap{max-width:940px;margin:0 auto;padding:0 max(4vw,16px)}
+code{font:14px/1.4 Consolas,ui-monospace,monospace;background:light-dark(#efece6,#2a2c31);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+html{scroll-padding-top:64px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--head);color:#f1efea;padding:34px 0 30px}
+.top .kick{color:#e8a77f;font-size:14px;margin-bottom:8px}
+.top h1{font-size:clamp(32px,5vw,48px);color:#fff}
+.top p{max-width:720px;color:#cfcac2;margin:12px 0 0}
+.top .meta{font-size:13px;color:#9d988f;margin-top:14px}
+</style>
+<header class="top"><div class="wrap">
+  <div class="kick">OntoLens-KZ · терминологическая работа</div>
+  <h1>Как пройти набор документов от файлов до согласованного глоссария</h1>
+  <p>Пошаговый гайд с экранами. Пример — небольшой набор по сейсмике в формате MD. Ваш набор проходится так же.</p>
+  <div class="meta">Приложение 3.2.1 · сборка 261207.2 · сервер OntoLens 3.2.26120702 · гайд от 07.12.2026</div>
+</div></header>
+
+<style>
+.toc{position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--line)}
+.toc .wrap{display:flex;gap:6px 18px;flex-wrap:wrap;padding-block:10px;font-size:14px}
+.toc a{color:var(--ink);text-decoration:none;border-bottom:2px solid transparent}
+.toc a:hover,.toc a:focus-visible{border-color:var(--acc);outline:none}
+@media(max-width:900px){.toc{position:static}}
+</style>
+<nav class="toc" aria-label="Разделы"><div class="wrap">
+  <a href="#result">Что получится</a><a href="#map">Кто что делает</a><a href="#prep">Подготовка</a>
+  <a href="#s0">0 Новая работа</a><a href="#s1">1 Документы</a><a href="#s2">2 Термины</a><a href="#s3">3 Синонимы</a>
+  <a href="#s4">4 Домены и решения</a><a href="#s5">5 Проверка</a><a href="#s6">6 Итог</a>
+  <a href="#prompts">Запросы для Claude</a><a href="#faq">Вопросы</a><a href="#disk">Где файлы</a>
+</div></nav>
+
+<style>
+.band{padding:clamp(28px,4vw,52px) 0;border-bottom:1px solid var(--line)}
+.lead{font-size:18px;max-width:760px}
+.out{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;margin-top:18px}
+.out div{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.out b{display:block;margin-bottom:4px}
+.out span{color:var(--mut);font-size:15px}
+</style>
+<section class="band" id="result"><div class="wrap">
+  <h2>Что получится в конце</h2>
+  <p class="lead">Согласованный глоссарий набора: у каждого понятия один дескриптор, список терминов на замену и одно принятое определение со ссылкой на документ и пункт. Плюс перечень противоречий между документами разных лет и журнал всех решений.</p>
+  <div class="out">
+    <div><b>Глоссарий</b><span>MD и CSV, по доменам: дескриптор, краткая форма, определение с пунктом, «не употреблять»</span></div>
+    <div><b>Указатель замен</b><span>какой термин чем заменить при переработке документов</span></div>
+    <div><b>Отчёт о корпусе</b><span>документы, проблемы по тяжести, что осталось нерешённым</span></div>
+    <div><b>Журнал и версии</b><span>кто что принял и когда; каждая зафиксированная версия — отдельная папка</span></div>
+  </div>
+  <p style="color:var(--mut);margin-top:16px">Правку самих текстов документов приложение не делает — только понятия и термины.</p>
+</div></section>
+
+<style>
+.map{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0;margin-top:20px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--paper)}
+.map .col{padding:14px 16px;border-right:1px solid var(--line)}.map .col:last-child{border-right:0}
+.map .col h3{margin:0 0 4px;font-size:18px}.map .col p{margin:0 0 10px;color:var(--mut);font-size:14px}
+.map ol{margin:0;padding-left:20px;font-size:15px}.map li{margin:4px 0}
+.c1{border-top:5px solid var(--acc)}.c2{border-top:5px solid var(--teal)}.c3{border-top:5px solid var(--mut)}
+.loop{margin-top:14px;padding:12px 16px;background:var(--paper);border:1px dashed var(--teal);border-radius:10px;font-size:15px}
+.loop b{color:var(--teal)}
+@media(max-width:760px){.map{grid-template-columns:1fr}.map .col{border-right:0;border-bottom:1px solid var(--line)}}
+</style>
+<section class="band" id="map"><div class="wrap">
+  <h2>Кто что делает</h2>
+  <p class="lead">Распознаёт и предлагает Claude. Решает человек в приложении. Всё хранится в папке на вашем компьютере.</p>
+  <div class="map">
+    <div class="col c1"><h3>Вы — в приложении</h3><p>OntoLens.html в браузере</p><ol>
+      <li>создаёте работу, кладёте документы</li><li>копируете готовый запрос для Claude</li><li>принимаете, правите или отклоняете предложения</li><li>фиксируете версию, забираете глоссарий</li></ol></div>
+    <div class="col c2"><h3>Claude — в Claude Desktop</h3><p>с расширением OntoLens</p><ol>
+      <li>читает документы из «Источника»</li><li>предлагает реквизиты, определения, объединения, домены, решения</li><li>ничего не принимает сам и ничего не удаляет</li></ol></div>
+    <div class="col c3"><h3>Хранилище — папка</h3><p>D:\Prog\OntoLens_Files</p><ol>
+      <li>«Источник» — ваши документы</li><li>work\proposals — предложения Claude</li><li>work\ — решения, журнал, выгрузки</li></ol></div>
+  </div>
+  <div class="loop"><b>Цикл на каждом шаге:</b> «Сводка» показывает запрос → вы вставляете его в чат Claude Desktop → Claude пишет предложения в папку → «Предложения» → «Перечитать папку» → принять. Повторить, пока на «Сводке» есть что просить.</div>
+</div></section>
+
+<style>
+.steps{counter-reset:s;margin:12px 0 0;padding:0;list-style:none}
+.steps>li{position:relative;padding:0 0 14px 44px}
+.steps>li::before{counter-increment:s;content:counter(s);position:absolute;left:0;top:-2px;width:30px;height:30px;border-radius:50%;background:var(--ink);color:var(--bg);font-weight:700;display:grid;place-items:center;font-size:15px}
+.note{background:light-dark(#fff4e8,#2d241c);border-left:4px solid var(--acc);padding:10px 14px;border-radius:0 8px 8px 0;margin:12px 0;font-size:15px}
+.ok{background:light-dark(#eaf5f4,#1b2a2b);border-left:4px solid var(--teal);padding:10px 14px;border-radius:0 8px 8px 0;margin:12px 0;font-size:15px}
+</style>
+<section class="band" id="prep"><div class="wrap">
+  <h2>Подготовка — один раз</h2>
+  <ol class="steps">
+    <li><b>Обновите расширение OntoLens в Claude Desktop.</b> Дважды щёлкните <code>D:\Prog\OntoLens_Files\_OntoLens_App\261207-ontolens-mcp-v3.2.1-2.mcpb</code>. Удалять прежнее не нужно. Папка хранилища — <code>D:\Prog\OntoLens_Files</code> (корневая, не вложенная). Перезапустите Claude Desktop: закрыть через значок в трее и открыть снова.</li>
+    <li><b>Проверьте.</b> В чате Claude Desktop спросите: «Покажи корпуса OntoLens и версию сервера». В ответе должно быть <code>server_version: 3.2.26120702</code>.</li>
+    <li><b>Откройте приложение.</b> Двойной щелчок по <code>D:\Prog\OntoLens_Files\OntoLens.html</code> — откроется в браузере (Chrome или Edge). Нажмите «Подключить хранилище», выберите <code>D:\Prog\OntoLens_Files</code> и разрешите изменения.</li>
+  </ol>
+  <div class="note">Для пробы рядом лежит пример: <code>_OntoLens_App\261207-пример-набор-сейсмика\</code> — два MD-файла. Тексты придуманы для проверки и не являются выдержками из норм.</div>
+</div></section>
+
+<style>
+.shot{margin:16px 0 6px;background:var(--paper);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.shot img{display:block;width:100%;height:auto;cursor:zoom-in}
+.shot figcaption{padding:8px 14px;font-size:14px;color:var(--mut);border-top:1px solid var(--line)}
+.step-h{display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}
+.step-h .n{font:700 15px Inter,sans-serif;color:#fff;background:var(--acc);border-radius:6px;padding:2px 9px}
+.do{margin:10px 0;padding-left:22px}.do li{margin:5px 0}
+</style>
+<section class="band" id="s0"><div class="wrap">
+  <div class="step-h"><span class="n">Шаг 0</span><h2>Новая терминологическая работа</h2></div>
+  <ul class="do">
+    <li>На экране хранилища нажмите <b>«Новая терминологическая работа»</b>.</li>
+    <li><b>Направление</b> — тема набора, латиницей: <code>SEISMIC</code>. <b>Название работы</b> — по желанию.</li>
+    <li><b>Документы</b> — выберите файлы MD, DOCX, PDF (с текстовым слоем) или TXT. Можно добавить позже: положить в папку «Источник» направления.</li>
+    <li>Внизу окна видно, какие папки будут созданы. Нажмите <b>«Создать и открыть»</b>.</li>
+  </ul>
+  <figure class="shot"><img alt="Окно «Новая терминологическая работа»" src="{{02-new-dialog}}"><figcaption>Окно создания: направление, название, документы. Внизу — какие папки появятся.</figcaption></figure>
+</div></section>
+
+<style>
+.chat{margin:16px 0;border:1px solid var(--line);border-radius:12px;background:var(--paper);overflow:hidden}
+.chat .bar{background:light-dark(#ece9e3,#2a2c31);padding:7px 14px;font-size:13px;color:var(--mut)}
+.chat .msg{padding:12px 16px;font-size:15px}
+.chat .you{border-bottom:1px solid var(--line)}
+.chat .who{font-weight:700;font-size:13px;margin-bottom:4px}
+.chat .tool{display:inline-block;font:13px Consolas,monospace;background:light-dark(#eaf5f4,#1b2a2b);color:var(--teal);padding:1px 6px;border-radius:4px;margin:2px 4px 2px 0}
+</style>
+<section class="band" id="s1"><div class="wrap">
+  <div class="step-h"><span class="n">Шаг 1</span><h2>Документы: что за документы и какие из них главнее</h2></div>
+  <p>Приложение откроется на «Сводке» с блоком <b>«Начало работы»</b>: сколько документов в «Источнике» и готовый запрос для Claude с точным адресом вашей работы.</p>
+  <figure class="shot"><img alt="Сводка: начало работы" src="{{03-summary-start}}"><figcaption>«Начало работы»: документы в «Источнике», запрос для Claude, кнопка «Скопировать запрос».</figcaption></figure>
+  <ul class="do">
+    <li>Нажмите <b>«Скопировать запрос»</b> и вставьте его в чат <b>Claude Desktop</b>.</li>
+    <li>Claude определит у каждого документа обозначение, вид, год, статус, ранг и что чем заменено, затем извлечёт определения с пунктами. Для набора из 5–10 документов — несколько минут.</li>
+  </ul>
+  <div class="chat" aria-label="Схема разговора в Claude Desktop">
+    <div class="bar">Claude Desktop — схема разговора, не снимок экрана</div>
+    <div class="msg you"><div class="who">Вы</div>Добавь в корпус OntoLens OntoLensF_SEISMIC/261207-Seismic-terms-v0.1 документы из папки «Источник»: определи обозначение, название, вид, год, статус, ранг и что каким документом заменено. Затем извлеки из каждого документа определения терминов с номерами пунктов. Всё — в одном запуске предложений.</div>
+    <div class="msg"><div class="who">Claude</div>
+      <span class="tool">list_documents</span><span class="tool">get_document_text</span><span class="tool">start_run</span><span class="tool">add_document ×2</span><span class="tool">propose_definitions ×2</span><span class="tool">finish_run</span>
+      <p style="margin:8px 0 0">Отвечает, что записал запуск <code>run-…-1</code>: 2 документа, 7 определений, все прошли проверку текста. Сверка числа определений с текстом — без расхождений.</p></div>
+  </div>
+  <ul class="do">
+    <li>Вернитесь в приложение: вкладка <b>«Предложения»</b> → <b>«Перечитать папку»</b>.</li>
+    <li>Проверьте реквизиты документов: год, статус, ранг, «заменяет». Нажмите <b>«Принять все»</b> в группе документов. Принятие = подтверждение документа.</li>
+    <li>Определения сначала в группе <b>«Ждут приёма документа»</b> — это не ошибка: после приёма документов они станут доступны.</li>
+  </ul>
+  <figure class="shot"><img alt="Предложения до приёма документов" src="{{04-proposals}}"><figcaption>До приёма документов: определения ждут.</figcaption></figure>
+  <figure class="shot"><img alt="Предложения после приёма документов" src="{{05-proposals-docs-accepted}}"><figcaption>После приёма: по каждому документу — «Проверить выборку».</figcaption></figure>
+  <div class="note">Если Claude ошибся в годе или статусе — «Править» в строке. Если документ лишний — «Отклонить» и причина одной строкой. Отклонённое Claude видит и не предлагает снова.</div>
+</div></section>
+
+<section class="band" id="s2"><div class="wrap">
+  <div class="step-h"><span class="n">Шаг 2</span><h2>Термины: выборочная проверка и приём определений</h2></div>
+  <ul class="do">
+    <li>В группе определений документа нажмите <b>«Проверить выборку»</b>. Приложение покажет случайные определения: 10 штук или 5 % — что больше.</li>
+    <li>Сверьте с текстом документа термин, текст и номер пункта. <b>«Верно»</b> или <b>«Ошибка»</b>. Одна ошибка — и массовое принятие по этому документу закрывается: тогда по одному.</li>
+    <li><b>«Готово — к принятию»</b> → <b>«Принять все прошедшие проверку»</b>.</li>
+  </ul>
+  <figure class="shot"><img alt="Выборочная проверка" src="{{06-sample-check}}"><figcaption>Выборочная проверка определений одного документа.</figcaption></figure>
+  <figure class="shot"><img alt="Определения приняты" src="{{07-definitions-accepted}}"><figcaption>Шаг «Термины» отмечен: 7 определений.</figcaption></figure>
+  <div class="ok">Приложение уже само проверило, что каждый текст определения дословно есть в документе. Выборка — проверка человеком пункта и границ определения.</div>
+</div></section>
+
+<section class="band" id="s3"><div class="wrap">
+  <div class="step-h"><span class="n">Шаг 3</span><h2>Синонимы: одно понятие под разными терминами</h2></div>
+  <p>Откройте <b>«Сводку»</b>. Блок <b>«Что попросить у Claude дальше»</b> сам подбирает следующий запрос по состоянию работы. После определений обычно это объединение синонимов.</p>
+  <figure class="shot"><img alt="Сводка после определений" src="{{08-summary-after-terms}}"><figcaption>«Что попросить у Claude дальше»: синонимы и сокращения.</figcaption></figure>
+  <ul class="do">
+    <li>Скопируйте запрос → Claude Desktop → «Предложения» → «Перечитать папку».</li>
+    <li>Строка объединения показывает, какие понятия сливаются, и основание с пунктом. <b>«Принять»</b>, если это действительно одно понятие.</li>
+  </ul>
+  <div class="note">В примере «сейсмостойкость» (СНиП 1981) и «сейсмостойкость здания» (СН 2024) — одно понятие. После объединения у понятия два термина; какой из них дескриптор — решается на шаге 4.</div>
+</div></section>
+
+<section class="band" id="s4"><div class="wrap">
+  <div class="step-h"><span class="n">Шаг 4</span><h2>Домены и решения по понятиям</h2></div>
+  <p>«Сводка» попросит разложить понятия по доменам, затем — предложить решения. Можно двумя запросами по очереди или одним: «разложи по доменам и предложи решения по очереди decisions».</p>
+  <figure class="shot"><img alt="Сводка просит домены" src="{{08b-summary-next-domains}}"><figcaption>Следующий запрос: домены.</figcaption></figure>
+  <ul class="do">
+    <li><b>Домены</b> — группа «Домен понятия» → «Принять все», если раскладка верна; иначе «Править».</li>
+    <li><b>Решение</b> — строка показывает всё, что решается: дескриптор, какие термины заменить, какое определение принять (документ и пункт) и обоснование. Кнопка <b>«Принять решение»</b>. Если нужно поправить — <b>«Править в карточке»</b>.</li>
+  </ul>
+  <figure class="shot"><img alt="Предложения доменов и решений" src="{{09-proposals-domains-decisions}}"><figcaption>Домены и решения в одном запуске Claude.</figcaption></figure>
+  <figure class="shot"><img alt="Домены" src="{{10-domains}}"><figcaption>Вкладка «Домены»: схема, понятия по доменам, таблица «домен × документ».</figcaption></figure>
+  <div class="note">Схема доменов предварительная — по предметам строительных специальностей. Для набора по сейсмике почти всё попадёт в D07. Если нужна детализация — вкладка «Домены» → «+ Домен» (поддомены D07) или попросите Claude предложить схему.</div>
+</div></section>
+
+<style>
+.codes{width:100%;border-collapse:collapse;margin:12px 0;font-size:15px;background:var(--paper)}
+.codes th,.codes td{border-bottom:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
+.codes th{font-size:13px;color:var(--mut);font-weight:600}
+.codes td:first-child{font-weight:700;white-space:nowrap}
+</style>
+<section class="band" id="s5"><div class="wrap">
+  <div class="step-h"><span class="n">Шаг 5</span><h2>Проверка: что нашли правила</h2></div>
+  <p>Вкладка <b>«Проверка»</b> → «Проблемы». Слева список с тяжестью, справа — разбор: тексты рядом, документ, пункт, ранг, статус. «Следующая» ведёт по списку. Большинство проблем закрывается принятым решением по понятию; остальное — «Не проблема» с причиной.</p>
+  <figure class="shot"><img alt="Проверка" src="{{11-check}}"><figcaption>Проблемы до решений: 7 открытых.</figcaption></figure>
+  <table class="codes stack"><thead><tr><th>Код</th><th>Что значит</th><th>Обычно решается</th></tr></thead><tbody>
+    <tr><td>Д1, Д2</td><td>Одно определение повторено в нескольких документах; или различается редакционно</td><td>решением: какое определение оставить</td></tr>
+    <tr><td>Д3</td><td>Разные термины, близкие определения — возможно, одно понятие</td><td>объединением (шаг 3) или «Не проблема»</td></tr>
+    <tr><td>K1</td><td>Определения одного термина расходятся по существу</td><td>решением; тяжесть выше, если документы действуют</td></tr>
+    <tr><td>K8</td><td>Новая редакция документа изменила определение</td><td>подтвердить, что изменение намеренное</td></tr>
+    <tr><td>Т0</td><td>У понятия несколько терминов, дескриптор не выбран</td><td>решением</td></tr>
+    <tr><td>Т2</td><td>Термин расходится с термином документа высшего ранга</td><td>решением</td></tr>
+    <tr><td>Т4</td><td>Сокращение без расшифровки, с разной расшифровкой или определено как отдельное понятие</td><td>объединением, краткой формой дескриптора</td></tr>
+    <tr><td>Т5</td><td>Термин есть только в заменённых или отменённых документах</td><td>решением: термин на замену</td></tr>
+    <tr><td>О2, О3, О5</td><td>Определение через сам термин; через отрицание; содержит требование («должен»)</td><td>новой редакцией определения или «Не проблема»</td></tr>
+  </tbody></table>
+  <div class="ok">Вкладки «Коллизии», «Разбор определений», «Правила несовместимости» помечены «углублённо, необязательно». Для глоссария они не нужны.</div>
+</div></section>
+
+<section class="band" id="s6"><div class="wrap">
+  <div class="step-h"><span class="n">Шаг 6</span><h2>Итог: выгрузки и фиксация версии</h2></div>
+  <figure class="shot"><img alt="Сводка: всё решено" src="{{09c-summary-done}}"><figcaption>Все шаги отмечены. Казахские дескрипторы можно сделать позже, с экспертом.</figcaption></figure>
+  <ul class="do">
+    <li>Вкладка <b>«Итог»</b>: «Глоссарий (Markdown)», «Глоссарий (CSV)», «Отчёт о корпусе», «Онтология (Turtle)», «Журнал (CSV)». Файлы ложатся в папку <code>work\</code> версии; сообщение внизу называет путь.</li>
+    <li><b>«Зафиксировать версию»</b> — коротко, что сделано. Рядом появится следующая версия (v0.2), работа продолжится в ней. Зафиксированная папка больше не меняется.</li>
+  </ul>
+  <figure class="shot"><img alt="Итог" src="{{12-final}}"><figcaption>«Итог»: решения, выгрузки, журнал.</figcaption></figure>
+  <figure class="shot"><img alt="Версия зафиксирована" src="{{13-version-fixed}}"><figcaption>После фиксации работа идёт в v0.2.</figcaption></figure>
+</div></section>
+
+<style>
+.prompt{background:var(--paper);border:1px solid var(--line);border-radius:10px;margin:10px 0;padding:12px 14px}
+.prompt .h{display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap}
+.prompt b{font-size:15px}
+.prompt p{margin:6px 0 0;font-size:15px}
+.cp{font:600 14px Inter,sans-serif;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;padding:8px 14px;min-height:40px;cursor:pointer}
+.cp:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+</style>
+<section class="band" id="prompts"><div class="wrap">
+  <h2>Запросы для Claude — шпаргалка</h2>
+  <p>«Сводка» показывает нужный запрос с адресом вашей работы. Здесь те же запросы целиком; замените <code>&lt;работа&gt;</code> на адрес вида <code>OntoLensF_SEISMIC/261207-Seismic-terms-v0.1</code>.</p>
+  <div id="plist"></div>
+</div></section>
+
+<section class="band" id="faq"><div class="wrap">
+  <h2>Частые вопросы</h2>
+  <h3>Claude ответил, а в «Предложениях» пусто</h3><p>Нажмите «Перечитать папку». Если пусто и после этого — спросите Claude, в какой корпус он записал запуск: адрес должен совпадать с названием работы в шапке приложения.</p>
+  <h3>Claude говорит, что корпусов нет</h3><p>В настройках расширения выбрана не та папка. Claude Desktop → Настройки → Extensions → OntoLens → Configure: <code>D:\Prog\OntoLens_Files</code>, затем перезапуск.</p>
+  <h3>Предложение «не прошло проверку»</h3><p>Под строкой написано почему: нет такого текста в документе, определение уже есть, термин чужого понятия. «Править» или «Отклонить».</p>
+  <h3>Принял не то</h3><p>Сообщение внизу экрана — «Отменить» в течение 10 секунд. Позже — «История» в карточке понятия: «вернуть как было» создаёт новую запись журнала, ничего не стирая.</p>
+  <h3>Добавились новые документы</h3><p>Положите их в «Источник» направления. «Сводка» сама предложит запрос «добавь документы, которых ещё нет в корпусе».</p>
+  <h3>Документ нельзя отправлять в модель</h3><p>«Реестр документов» → отметка «не отправлять в модель». Claude не получит ни текст, ни определения этого документа.</p>
+</div></section>
+
+<style>
+.tree{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px 18px;font:14px/1.7 Consolas,ui-monospace,monospace;overflow-x:auto;white-space:pre}
+.lim{margin-top:18px;padding-left:22px}.lim li{margin:6px 0}
+</style>
+<section class="band" id="disk"><div class="wrap">
+  <h2>Где что лежит на диске</h2>
+<div class="tree">D:\Prog\OntoLens_Files\
+├─ OntoLens.html                          приложение
+├─ 261207-OntoLens-гайд-терминология.html  этот гайд
+├─ _OntoLens_App\                         сборки, сервер (.mcpb), пример набора
+└─ OntoLensF_SEISMIC\                     направление
+   ├─ Источник\                           ваши документы (MD, DOCX, PDF, TXT)
+   ├─ 261207-Seismic-terms-v0.1\           зафиксированная версия — не меняется
+   │  ├─ corpus\documents.csv              реестр документов
+   │  └─ work\                             решения, журнал, предложения Claude, выгрузки
+   └─ 261207-Seismic-terms-v0.2\           текущая версия</div>
+  <h3>Что пока не проверено</h3>
+  <ul class="lim">
+    <li>Реальный набор по сейсмике: гайд сделан на придуманном наборе из двух документов.</li>
+    <li>Название направления кириллицей в браузере на Windows — поэтому в гайде латиница.</li>
+    <li>Claude может ошибиться в пункте или границах определения. Поэтому есть выборочная проверка и сверка числа определений с текстом.</li>
+  </ul>
+</div></section>
+
+<style>
+.lb{position:fixed;inset:0;background:rgba(10,10,12,.88);display:none;align-items:center;justify-content:center;z-index:50;padding:2vw;cursor:zoom-out}
+.lb.on{display:flex}.lb img{max-width:100%;max-height:100%;border-radius:6px}
+footer{padding:26px 0 40px;color:var(--mut);font-size:13px}
+</style>
+<div class="lb" id="lb" role="dialog" aria-label="Снимок крупно"><img alt=""></div>
+<footer><div class="wrap">OntoLens-KZ · гайд по терминологической работе · 07.12.2026</div></footer>
+
+<script>
+{
+  const P = [
+    ['1. Документы и определения', 'Добавь в корпус OntoLens <работа> документы из папки «Источник»: определи обозначение, название, вид, год, статус, ранг и что каким документом заменено. Затем извлеки из каждого документа определения терминов с номерами пунктов. Всё — в одном запуске предложений.'],
+    ['2. Синонимы и сокращения', 'В корпусе OntoLens <работа> разбери проблемы Д3 и Т4 (краткая форма). Где это одно понятие — предложи объединение (propose_merge) с основанием. Где разные понятия — отметь это. Домены и решения пока не предлагай.'],
+    ['3. Домены', 'В корпусе OntoLens <работа> разложи по доменам все понятия из очереди domains (get_queue). Если понятие не подходит ни к одному домену — отметь это, не подбирай наугад.'],
+    ['4. Решения', 'В корпусе OntoLens <работа> предложи решения по понятиям из очереди decisions: дескриптор, какие термины заменить, какое определение принять и почему. Определение бери из действующего документа высшего ранга; если такого нет — предложи новую редакцию и скажи об этом.'],
+    ['5. Казахские дескрипторы (позже)', 'В корпусе OntoLens <работа> предложи казахские дескрипторы для понятий из очереди kk — только если они есть в документах; иначе отметь, что нужен эксперт.'],
+    ['Новые документы в «Источнике»', 'Добавь в корпус OntoLens <работа> документы из папки «Источник», которых в нём ещё нет, и извлеки из них определения терминов с номерами пунктов.'],
+  ];
+  const box = document.getElementById('plist');
+  P.forEach(([t, p], i) => {
+    const d = document.createElement('div'); d.className = 'prompt';
+    const h = document.createElement('div'); h.className = 'h';
+    const b = document.createElement('b'); b.textContent = t;
+    const c = document.createElement('button'); c.className = 'cp'; c.type = 'button'; c.textContent = 'Скопировать';
+    const q = document.createElement('p'); q.textContent = p;
+    c.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(p); c.textContent = 'Скопировано'; }
+      catch (e) { const r = document.createRange(); r.selectNodeContents(q); const s = getSelection(); s.removeAllRanges(); s.addRange(r); c.textContent = 'Выделено: Ctrl+C'; }
+      setTimeout(() => { c.textContent = 'Скопировать'; }, 2000);
+    });
+    h.append(b, c); d.append(h, q); box.append(d);
+  });
+  const lb = document.getElementById('lb'), li = lb.querySelector('img');
+  document.querySelectorAll('.shot img').forEach((im) => im.addEventListener('click', () => { li.src = im.src; li.alt = im.alt; lb.classList.add('on'); }));
+  lb.addEventListener('click', () => lb.classList.remove('on'));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') lb.classList.remove('on'); });
+}
+</script>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+<style>@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal}.stack td:empty{display:none}}</style>
+</body>
+</html>

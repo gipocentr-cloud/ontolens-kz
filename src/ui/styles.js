@@ -510,6 +510,13 @@ details.note ul{margin:6px 0 0;padding-left:18px}
 .btn[disabled]{opacity:.55;cursor:not-allowed}
 .btn[aria-pressed="true"]{background:var(--ink);color:var(--paper);border-color:var(--ink)}
 .tw-warn{background:#FBEBD0;border:1px solid #E2B66E;color:#5B3A06;border-radius:8px;padding:8px 12px;font-size:13px}
+.tw-start{border:2px solid var(--teal);border-radius:10px;padding:12px 18px;margin:12px 0;background:#fff}
+.tw-start h2{margin:0 0 6px;font-size:17px}
+.tw-next{border-width:1px}
+.tw-subnav-sep{align-self:center;font-size:12px;color:var(--muted,#777);margin:0 4px 0 18px}
+.tw-start ol{margin:0;padding-left:22px;display:grid;gap:10px}
+.tw-start li .sub{display:block;margin:2px 0 6px}
+.tw-prompt{width:100%;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--line,#ccc);border-radius:6px;margin-bottom:6px;resize:vertical}
 .tw-warnx{color:#8A2E26;font-size:12px}
 .tw-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}
 .tw-card{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--white);border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--ink)}

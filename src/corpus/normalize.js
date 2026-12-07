@@ -26,10 +26,12 @@ const ENDINGS = ['иями', 'ями', 'ами', 'ого', 'его', 'ому', '
 
 /** Грубая основа слова: отрезать самое длинное окончание, оставив не меньше 4 букв. */
 export function stem(w) {
-  if (!/[а-я]/.test(w) || w.length <= 4) return w;
-  for (const e of ENDINGS) {
+  if (!/[а-я]/.test(w)) return w;
+  if (w.length > 4) for (const e of ENDINGS) {
     if (w.endsWith(e) && w.length - e.length >= 4) return w.slice(0, -e.length);
   }
+  // короткие слова: «слой», «слоя», «вода», «воды» — одна гласная или «й», «ь» на конце (основа не короче 3 букв)
+  if (w.length >= 4 && /[аеёиоуыэюяйь]$/.test(w)) return w.slice(0, -1);
   return w;
 }
 

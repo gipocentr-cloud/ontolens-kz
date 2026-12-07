@@ -24,13 +24,15 @@ export const PROBLEM_TITLES = {
   'О5': 'В определении есть требование',
   'О6': 'Опора на термин, не определённый в корпусе',
   'О7': 'В одном определении два понятия',
+  'K1': 'Определения одного термина расходятся по существу',
+  'K8': 'Новая редакция документа изменила определение',
 };
-export const GROUP_RU = { 'Д': 'Дубли', 'Т': 'Термин', 'О': 'Определение' };
+export const GROUP_RU = { 'Д': 'Дубли', 'Т': 'Термин', 'О': 'Определение', 'K': 'Расхождения' };
 export const SEVERITY = { critical: 'критическая', major: 'существенная', minor: 'незначительная' };
 export const SEV_ORDER = { critical: 0, major: 1, minor: 2 };
 const MAJOR = new Set(['Т1', 'Т2', 'О2']);
 /** Проблемы, которые закрывает принятое решение по понятию. */
-const CLOSED_BY_DECISION = new Set(['Д1', 'Д2', 'Д4', 'Т0', 'Т2', 'Т3', 'Т4', 'Т5', 'Т6', 'О1', 'О2', 'О3', 'О4', 'О5', 'О6', 'О7']);
+const CLOSED_BY_DECISION = new Set(['K1', 'K8', 'Д1', 'Д2', 'Д4', 'Т0', 'Т2', 'Т3', 'Т4', 'Т5', 'Т6', 'О1', 'О2', 'О3', 'О4', 'О5', 'О6', 'О7']);
 
 const LIVE = (doc) => doc && doc.status !== 'replaced' && doc.status !== 'cancelled';
 const isAbbr = (t) => /^[A-ZА-ЯЁӘҒҚҢӨҰҮҺІ0-9][A-ZА-ЯЁӘҒҚҢӨҰҮҺІ0-9\-]{1,9}$/.test(String(t).trim());
@@ -74,6 +76,20 @@ export function findProblems(corpus, idx, st, opts = {}) {
         } else {
           const w = wordDiff(a.text.ru, b.text.ru);
           if (w < lex) add('Д2', { id: `Д2:${a.id}:${b.id}`, concepts: [e.id], defs: [a.id, b.id], docs: [a.doc, b.doc], text: `«${a.label.ru}»: тексты в ${a.docCode} и ${b.docCode} различаются на ${Math.round(w * 100)} % значимых слов — редакционно.` });
+          else {
+            // по существу (выше порога K1-lex ТЗ 3.1): новая редакция (K8) или расхождение (K1)
+            const da = docOf(a.doc), db = docOf(b.doc);
+            const repl = (x, y) => x && y && x.replaces && foldText(x.replaces) === foldText(y.code);
+            const [nw, old] = repl(da, db) ? [a, b] : repl(db, da) ? [b, a] : [null, null];
+            if (nw) add('K8', { id: `K8:${a.id}:${b.id}`, concepts: [e.id], defs: [old.id, nw.id], docs: [old.doc, nw.doc],
+              text: `«${a.label.ru}»: ${nw.docCode} заменяет ${old.docCode} и определяет термин иначе (различие ${Math.round(w * 100)} % значимых слов). Проверьте, что изменение намеренное.` });
+            else {
+              const live = LIVE(da) && LIVE(db);
+              const top = live && Math.min(da.rank, db.rank) <= 4;
+              add('K1', { id: `K1:${a.id}:${b.id}`, concepts: [e.id], defs: [a.id, b.id], docs: [a.doc, b.doc], severity: top ? 'critical' : live ? 'major' : 'minor',
+                text: `«${a.label.ru}»: определения в ${a.docCode}${da && da.year ? ' (' + da.year + ')' : ''} и ${b.docCode}${db && db.year ? ' (' + db.year + ')' : ''} различаются на ${Math.round(w * 100)} % значимых слов — по существу.${live ? '' : ' Один из документов заменён или отменён.'} Нужно решение: какое определение принять.` });
+            }
+          }
         }
       }
     }
@@ -108,6 +124,12 @@ export function findProblems(corpus, idx, st, opts = {}) {
       const empty = ds.filter((d) => !foldText(d.text.ru));
       let differ = false;
       for (let i = 1; i < ds.length; i++) if (ds[i].text.ru && ds[0].text.ru && wordDiff(ds[0].text.ru, ds[i].text.ru) >= lex) differ = true;
+      const expand = ds.map((d) => termKey(String(d.text.ru || '').replace(/[.;]\s*$/, ''))).find((k) => k && idx.byTermKey.has(k) && !idx.byTermKey.get(k).has(e.id));
+      if (expand && !empty.length && !differ) {
+        const other = idx.concepts.get([...idx.byTermKey.get(expand)][0]);
+        add('Т4', { id: `Т4:${e.id}:${t.key}:short`, concepts: [e.id, other.id], defs: t.defs, docs: t.docs,
+          text: `«${t.text}» определено как отдельное понятие, а это краткая форма термина «${other.display}». Объедините понятия; сокращение укажите как краткую форму дескриптора.` });
+      }
       if (empty.length || differ) add('Т4', { id: `Т4:${e.id}:${t.key}`, concepts: [e.id], defs: t.defs, docs: t.docs, text: empty.length ? `«${t.text}»: расшифровки нет в ${empty.map((d) => d.docCode).join(', ')}.` : `«${t.text}» расшифровано по-разному в ${ds.map((d) => d.docCode).join(', ')}.` });
     }
     // ---------------- О1, О2, О3, О5

@@ -121,7 +121,22 @@ export function clausesOf(lines) {
   lines.forEach((l, i) => {
     const m = CLAUSE.exec(l);
     if (m && !SUB.test(l)) { if (cur) cur.end = i; cur = { clause: m[1], start: i, end: lines.length }; out.push(cur); }
+    else if (cur && isHeading(l)) { cur.end = i; cur = null; } // заголовок раздела, части, приложения закрывает пункт
   });
+  return out;
+}
+
+// Заголовки: «Раздел A», «Часть D6», «Приложение 1 (обязательное)…», «Глава 3». После слова — номер или буква.
+// «Часть цифровой модели…» (термин в глоссарии) заголовком не считается. Предложение с точкой в конце — тоже.
+const HEADING = /^(Раздел|Часть|Глава|Приложение|РАЗДЕЛ|ЧАСТЬ|ГЛАВА|ПРИЛОЖЕНИЕ|Section|Part|Annex|Schedule|SECTION|PART|ANNEX|SCHEDULE)\s+([A-ZА-ЯЁ]{0,2}\d+(?:\.\d+)*|[A-ZА-ЯЁ])(?=[\s.:)]|$)/;
+const HEAD_ABBR = { раздел: 'разд.', часть: 'ч.', глава: 'гл.', приложение: 'прил.', section: 'sec.', part: 'part', annex: 'annex', schedule: 'sched.' };
+
+export function isHeading(l) { return l.length < 200 && !/[.;]$/.test(l) && HEADING.test(l); }
+
+/** Заголовки: {start, label} — label краткий: «прил. 1», «ч. D6». */
+export function headingsOf(lines) {
+  const out = [];
+  lines.forEach((l, i) => { if (isHeading(l)) { const m = HEADING.exec(l); out.push({ start: i, label: `${HEAD_ABBR[m[1].toLowerCase()]} ${m[2]}`, line: l }); } });
   return out;
 }
 
@@ -140,8 +155,52 @@ export function textRange(lines, from, to) {
 }
 
 /** Номер пункта, к которому относится абзац с индексом i. */
-export function clauseAt(lines, i, cl = clausesOf(lines)) {
+export function clauseAt(lines, i, cl = clausesOf(lines), hd = null) {
   let c = null;
   for (const x of cl) { if (x.start <= i) c = x; else break; }
-  return c ? c.clause : '';
+  if (c && i < c.end) return c.clause;
+  // вне пунктов (заголовок, глоссарий приложения) — ближайший заголовок
+  let h = null;
+  for (const x of hd || headingsOf(lines)) { if (x.start <= i) h = x; else break; }
+  return h ? h.label : '';
+}
+
+// ------------------------------------------------------------------ TXT: кодировка
+// Старые тексты часто в Windows-1251. UTF-8 (с BOM или без) — как есть; невалидный UTF-8 — Windows-1251.
+const CP1251 = 'ЂЃ‚ѓ„…†‡€‰Љ‹ЊЌЋЏђ‘’“”•–—\ufffd™љ›њќћџ\u00a0ЎўЈ¤Ґ¦§Ё©Є«¬\u00ad®Ї°±Ііґµ¶·ё№є»јЅѕї';
+export function decodeText(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const start = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0;
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(b.subarray(start)); } catch (e) { /* не UTF-8 */ }
+  let out = '';
+  for (const c of b) out += c < 0x80 ? String.fromCharCode(c) : c < 0xc0 ? CP1251[c - 0x80] : String.fromCharCode(0x410 + c - 0xc0);
+  return out;
+}
+
+// ------------------------------------------------------------------ Markdown
+/**
+ * Строки Markdown → строки-абзацы текста: без разметки заголовков (#), жирного и курсива, экранирования (3\.1),
+ * маркеров цитаты; строки таблиц — ячейки через « | »; разделители таблиц и блоков кода опускаются.
+ * Номера пунктов («3.1», «1)») остаются в начале строки, поэтому пункты распознаются как в DOCX.
+ */
+export function mdToLines(text) {
+  const out = [];
+  for (let l of String(text).split(/\r?\n/)) {
+    if (/^\s*(```|~~~)/.test(l)) continue;
+    if (/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/.test(l)) continue; // |---|---|
+    if (/^\s*([-*_]\s*){3,}$/.test(l)) continue; // ---
+    l = l.replace(/^\s{0,3}>\s?/, '').replace(/^\s{0,3}#{1,6}\s+/, '').replace(/\s+#+\s*$/, '');
+    if (/^\s*\|.*\|\s*$/.test(l)) l = l.trim().replace(/^\||\|$/g, '').split('|').map((x) => x.trim()).filter(Boolean).join(' | ');
+    l = l.replace(/<\/?(span|mark|u|sup|sub|font|a|ins|del|em|strong|b|i|small)\b[^>]*>/gi, '') // встроенный HTML: выделение цветом, подчёркивание
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, (m, a) => (a ? `[ИЗОБРАЖЕНИЕ: ${a}]` : '')) // картинки
+      .replace(/\[([^\]]+)\]\([^)\s]*(?:\s+"[^"]*")?\)/g, '$1') // ссылки [текст](адрес)
+      .replace(/\[([^\]]+)\]\{[^}]*\}/g, '$1') // pandoc: [текст]{.mark}
+      .replace(/\[\^[^\]]+\]/g, '') // сноски [^1]
+      .replace(/\\$/, '') // pandoc: жёсткий перенос
+      .replace(/\\([\\`*_{}\[\]()#+\-.!|>~<])/g, '$1')
+      .replace(/(\*\*|__)(.+?)\1/g, '$2').replace(/(^|[\s(«])[*_]([^*_\s][^*_]*?)[*_](?=[\s.,;:)»]|$)/g, '$1$2')
+      .replace(/<br\s*\/?>/gi, ' ').replace(/\s+/g, ' ').trim();
+    if (l) out.push(l);
+  }
+  return out;
 }
