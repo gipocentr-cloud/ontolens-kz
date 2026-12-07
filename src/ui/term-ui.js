@@ -12,12 +12,13 @@ import { effectiveCorpus, buildIndex, volume, needsDecision, findConcept, findDo
 import { sourceIndex, verifyDefinition, VERIFY_RU } from '../term/verify.js';
 import { findProblems, worstOf, PROBLEM_TITLES, SEVERITY, GROUP_RU } from '../term/problems.js';
 import { draftDecision, validateDecision, acceptEdits, ascriptorsOf, DECISION_STATUS, TERM_MARK, KK_STATUS } from '../term/decisions.js';
-import { parseRunFile, checkItem, applyEdits, signature, sampleIds, schemeReplaceEdits, pendingDocsOf, KIND_RU, CONF_RU } from '../term/proposals.js';
+import { parseRunFile, checkItem, applyEdits, signature, sampleIds, schemeReplaceEdits, pendingDocsOf, pendingSchemeOf, KIND_RU, CONF_RU } from '../term/proposals.js';
 import { glossaryMarkdown, glossaryCsvRows, reportMarkdown, glossaryTurtle, journalCsvRows, acceptedDefinition } from '../term/export.js';
 import { diffWords, termKey, foldText } from '../corpus/normalize.js';
 import { STATUSES, parseCSV } from '../corpus/glossary.js';
 import { docxToParagraphs } from '../term/extract.js';
 import { textIndex, conceptUsage } from '../term/usage.js';
+import { askClaudeButton } from './claude-link.js';
 
 export const TERM_VIEWS = ['tsum', 'tdoc', 'treg', 'tdom', 'tprop', 'tchk', 'tfin'];
 const ROW_H = 36;
@@ -113,6 +114,7 @@ export function makeTermUI(d) {
     const fsig = JSON.stringify([...t.base.documents, ...Object.values(st.added.docs || {})].map((x) => docFileOf(st, x.id)));
     if (!first && t.fileSig && fsig !== t.fileSig) { t.fileSig = fsig; loadTexts().then(() => { recompute(); render(); }); }
     t.pendingDocs = pendingDocsOf(t.runs, st);
+    t.pendingScheme = pendingSchemeOf(t.runs, st);
     t.pending = 0; t.pendingDefs = 0;
     t.byConceptProps = new Map();
     for (const r of t.runs) for (const it of r.items) {
@@ -123,7 +125,7 @@ export function makeTermUI(d) {
         const sig = signature(it);
         const own = decided.get(sig);
         decided.delete(sig);
-        it._errors = checkItem(it, { idx: t.idx, st, decided, schemeCodes, runId: r.run.id, docText: t.docText, sourceFiles: t.sourceSet, pendingDocs: t.pendingDocs });
+        it._errors = checkItem(it, { idx: t.idx, st, decided, schemeCodes, runId: r.run.id, docText: t.docText, sourceFiles: t.sourceSet, pendingDocs: t.pendingDocs, pendingScheme: t.pendingScheme });
         if (own) decided.set(sig, own);
         // 3.2.2: машинная сверка цитаты с текстом пункта вместо ручной выборки
         if (it.kind === 'definition' && !it._errors.length) {
@@ -305,7 +307,7 @@ export function makeTermUI(d) {
     if (open('Д3') || t.probs.list.some((p) => p.code === 'Т4' && /:short$/.test(p.id) && p.status !== 'closed'))
       return { what: 'Есть возможные синонимы и сокращения: одно понятие под разными терминами.', prompt: `В корпусе OntoLens ${ref} разбери проблемы Д3 и Т4 (краткая форма). Где это одно понятие — предложи объединение (propose_merge) с основанием. Где разные понятия — отметь это. Домены и решения пока не предлагай.` };
     const noDom = idx.list.filter((e) => !st.assign[e.id]).length;
-    if (noDom) return { what: `Понятий без домена: ${noDom}.`, prompt: `В корпусе OntoLens ${ref} разложи по доменам все понятия из очереди domains (get_queue). Если понятие не подходит ни к одному домену — отметь это, не подбирай наугад.` };
+    if (noDom) return { what: `Понятий без домена: ${noDom}.`, prompt: `Распредели все понятия корпуса OntoLens ${ref} по доменам текущей схемы, одним запуском предложений (очередь domains в get_queue, propose_domain пакетами); для каждого — основание. Если понятие не ложится в схему — предложи в этом же запуске новую схему доменов (propose_domain_scheme: прежние домены и новые) и отнеси понятие к новому домену; не подбирай домен наугад.` };
     const needDec = idx.list.filter((e) => needsDecision(e, t.probs.openByConcept) && !(e.decision && e.decision.status === 'accepted')).length;
     if (needDec) return { what: `Понятий, которым нужно решение: ${needDec}.`, prompt: `В корпусе OntoLens ${ref} предложи решения по понятиям из очереди decisions: дескриптор, какие термины заменить, какое определение принять и почему. Определение бери из действующего документа высшего ранга; если такого нет — предложи новую редакцию и скажи об этом.` };
     const noKk = idx.list.filter((e) => e.decision && e.decision.status === 'accepted' && !(e.decision.descriptor.kk && e.decision.descriptor.kk.term)).length;
@@ -316,11 +318,10 @@ export function makeTermUI(d) {
     const a = nextAsk();
     if (!a) return null;
     const ta = a.prompt ? h('textarea.tw-prompt', { readonly: true, rows: '3', 'aria-label': 'Текст запроса для Claude' }, a.prompt) : null;
-    const copy = async () => { try { await navigator.clipboard.writeText(a.prompt); d.toast('Запрос скопирован. Вставьте его в чат Claude Desktop.'); } catch (e) { ta.select(); d.toast('Выделено: нажмите Ctrl+C.'); } };
     return h('section.tw-start.tw-next', { 'aria-label': 'Что дальше' },
       h('h2', 'Что попросить у Claude дальше'),
       h('p', a.what),
-      ta, a.prompt ? h('div.tw-acts', h('button.btn', { onclick: copy }, 'Скопировать запрос'), h('span.sub', ' Когда Claude закончит — «Предложения» → «Перечитать папку».'))
+      ta, a.prompt ? h('div.tw-acts', askClaudeButton(d, a.prompt), h('span.sub', ' Когда Claude закончит — «Предложения» → «Перечитать папку».'))
         : h('button.btn.primary', { onclick: () => { S.view = a.view; render(); } }, 'Открыть предложения'));
   }
 
@@ -331,18 +332,14 @@ export function makeTermUI(d) {
     const ref = d.corpusRef ? d.corpusRef() : '';
     const prompt = `Добавь в корпус OntoLens ${ref || '<направление>/<версия>'} документы из папки «Источник»: определи обозначение, название, вид, год, статус, ранг и что каким документом заменено. Затем извлеки из каждого документа определения терминов с номерами пунктов. Всё — в одном запуске предложений.`;
     const ta = h('textarea.tw-prompt', { readonly: true, rows: '4', 'aria-label': 'Текст запроса для Claude' }, prompt);
-    const copy = async () => {
-      try { await navigator.clipboard.writeText(prompt); d.toast('Запрос скопирован. Вставьте его в чат Claude Desktop.'); }
-      catch (e) { ta.select(); d.toast('Выделено: нажмите Ctrl+C.'); }
-    };
     return h('section.tw-start', { 'aria-label': 'Начало работы' },
       h('h2', 'Начало работы'),
       h('ol',
         h('li', h('b', files.length ? `В «Источнике» документов: ${files.length}. ` : 'В «Источнике» пока нет документов. '),
           files.length ? h('span.sub', files.slice(0, 12).join(' · ') + (files.length > 12 ? ` · и ещё ${files.length - 12}` : ''))
             : h('span.sub', 'Положите MD, DOCX, PDF или TXT в папку «Источник» направления и нажмите «Перечитать папку» на шаге «Предложения».')),
-        h('li', h('b', 'Попросите Claude разобрать документы. '), h('span.sub', 'В Claude Desktop, где установлено расширение OntoLens, вставьте в чат:'),
-          ta, h('button.btn' + (t.pending ? '' : '.primary'), { onclick: copy }, 'Скопировать запрос')),
+        h('li', h('b', 'Попросите Claude разобрать документы. '), h('span.sub', 'Кнопка откроет новый чат Claude Desktop (с расширением OntoLens) с этим запросом — останется нажать Enter. Лампочка: зелёная — связь есть, жёлтая — расширение не видит корпус, серая — нет связи.'),
+          ta, h('div.tw-acts', askClaudeButton(d, prompt, { primary: !t.pending }))),
         h('li', h('b', 'Когда Claude закончит — разберите предложения. '),
           h('span.sub', 'Сначала примите документы, затем определения. Дальше приложение само найдёт дубли и расхождения.'), ' ',
           h('button.btn' + (t.pending ? '.primary' : ''), { onclick: () => { S.view = 'tprop'; render(); } }, t.pending ? `Предложения (${t.pending})` : 'Открыть предложения'))));
@@ -1053,7 +1050,7 @@ export function makeTermUI(d) {
       return h('div.tw-split', left, h('div.tw-runview', center));
     }
 
-    function waitsDoc(it) { return it._errors.length > 0 && it._errors.every((e) => e.startsWith('Сначала примите документ')); }
+    function waitsDoc(it) { return it._errors.length > 0 && it._errors.every((e) => e.startsWith('Сначала примите документ') || e.startsWith('Сначала примите схему доменов')); }
 
     function runView(run) {
       const t = T();
@@ -1110,7 +1107,7 @@ export function makeTermUI(d) {
           h('span.sub', `Останется на ваш взгляд: ${pend.filter((it) => it.kind === 'definition' && !it._auto).length}.`)) : null,
         pend.length ? null : emptyNote('Всё разобрано', 'В этом запуске нет предложений, которые ждут решения.'),
         ...blocks,
-        wait.length ? h('section.tw-pgroup', h('div.tw-pghead', h('h3', `Ждут приёма документа — ${wait.length}`), h('span.sub', 'Это не ошибка: сначала примите документы выше, затем эти определения пройдут проверку.')),
+        wait.length ? h('section.tw-pgroup', h('div.tw-pghead', h('h3', `Ждут приёма ${wait.every((it) => it.kind === 'domain') ? 'схемы доменов' : wait.some((it) => it.kind === 'domain') ? 'документа или схемы доменов' : 'документа'} — ${wait.length}`), h('span.sub', 'Это не ошибка: сначала примите документы или новую схему доменов, затем эти предложения пройдут проверку.')),
           ...wait.slice(0, p.showAll ? wait.length : 50).map((it) => proposalRow(run, it))) : null,
         bad.length ? h('section.tw-pgroup.bad', h('div.tw-pghead', h('h3', `Не прошли проверку — ${bad.length}`), h('span.sub', 'Принять можно только после правки.')), ...bad.slice(0, p.showAll ? bad.length : 50).map((it) => proposalRow(run, it))) : null,
         done.length ? h('details.tw-pgroup', h('summary', `Разобрано — ${done.length}`), ...done.slice(0, 200).map((it) => proposalRow(run, it))) : null);

@@ -123,7 +123,8 @@ export async function refreshRuns(L) {
   for (const r of runs) for (const it of r.items) {
     const s = (L.state.proposalStatus[r.run.id] || {})[it.id];
     const sig = signature(it);
-    if (s) decided.set(sig, s.status); else pending.set(sig, { run: r.run.id, it });
+    // 3.2.3: не прошедшее проверку не «ждёт решения» — иначе исправленное предложение отсеивалось как повтор, а понятие пропадало из get_queue
+    if (s) decided.set(sig, s.status); else if (!it.check_errors) pending.set(sig, { run: r.run.id, it });
   }
   L.decided = decided;
   L.pendingSig = pending;

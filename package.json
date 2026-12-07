@@ -1,6 +1,6 @@
 {
   "name": "ontolens",
-  "version": "3.2.2",
+  "version": "3.2.3",
   "description": "OntoLens — визуализатор прикладных онтологий для экспертной валидации",
   "scripts": {
     "data": "python3 build/make_demo_data.py && python3 build/make_stress.py",
@@ -11,7 +11,7 @@
     "test:platform": "node tests/platform.mjs && node tests/loader.mjs",
     "test:term": "node tests/term-logic.mjs && node tests/term-ui.mjs",
     "build:mcp": "node build/make_mcp.mjs",
-    "test:mcp": "node build/make_mcp.mjs && node tests/mcp.mjs && node tests/mcp-win-paths.mjs && node tests/epochs.mjs && node tests/new-work.mjs"
+    "test:mcp": "node build/make_mcp.mjs && node tests/mcp.mjs && node tests/mcp-win-paths.mjs && node tests/epochs.mjs && node tests/new-work.mjs && node tests/claude-link.mjs"
   },
   "license": "MIT",
   "dependencies": {

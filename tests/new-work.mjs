@@ -111,9 +111,19 @@ const VER = `${today}-Seismic-terms-v0.1`;
 const start = await page.locator('.tw-start').innerText();
 ok('сводка: «Начало работы» — 2 документа в «Источнике»', /документов: 2/.test(start) && /SNiP-II-7-81-seism\.md/.test(start), start);
 ok('сводка: готовый запрос для Claude с точной ссылкой на корпус', (await page.locator('.tw-prompt').inputValue()).includes(`${DIRNAME}/${VER}`));
-ok('шаг 1 в полосе шагов: «пока нет»; главная кнопка — «Скопировать запрос»', /1 Документы\s*пока нет/.test(await page.locator('.tw-steps').innerText()) && await page.locator('#tw-continue').count() === 0 && await page.locator('.tw-start button.primary').innerText() === 'Скопировать запрос');
-await page.getByRole('button', { name: 'Скопировать запрос' }).click();
-ok('запрос копируется в буфер', (await page.evaluate(() => navigator.clipboard.readText())).startsWith('Добавь в корпус OntoLens'));
+ok('шаг 1 в полосе шагов: «пока нет»; главная кнопка — «Отправить в Claude» с лампочкой (3.2.3)', /1 Документы\s*пока нет/.test(await page.locator('.tw-steps').innerText()) && await page.locator('#tw-continue').count() === 0
+  && (await page.locator('.tw-start button.primary').innerText()).trim() === 'Отправить в Claude' && await page.locator('.tw-start button.primary .cl-lamp').count() === 1);
+await page.waitForSelector('.cl-lamp:not(.wait)', { timeout: 5000 });
+ok('лампочка: сервера нет — серая, подсказка «Нет связи с Claude»', await page.locator('.cl-lamp.down').count() === 1 && /Нет связи с Claude/.test(await page.locator('.cl-ask').getAttribute('data-tip')));
+await page.evaluate(() => { window.__opened = []; const o = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.href.startsWith('claude:')) window.__opened.push(this.href); else o.call(this); }; });
+await page.locator('.tw-start button.cl-ask').click();
+await page.waitForFunction(() => window.__opened.length > 0, null, { timeout: 3000 }).catch(() => {});
+const opened = await page.evaluate(() => window.__opened);
+const askText = await page.locator('.tw-prompt').inputValue();
+ok('кнопка: открывает новый чат Claude Desktop со вписанным запросом (claude://claude.ai/new?q=…)', opened.length === 1 && opened[0].startsWith('claude://claude.ai/new?q=') && decodeURIComponent(opened[0].split('?q=')[1]) === askText, opened);
+ok('кнопка: запрос заодно в буфере обмена', (await page.evaluate(() => navigator.clipboard.readText())) === askText);
+await page.getByRole('button', { name: 'скопировать', exact: true }).click();
+ok('запасной путь «скопировать» остался', (await page.evaluate(() => navigator.clipboard.readText())).startsWith('Добавь в корпус OntoLens'));
 await shot('03-summary-start');
 
 // 4. структура в OPFS → зеркало на диск для сервера
@@ -130,6 +140,10 @@ for (const [p, b] of Object.entries(tree)) { mkdirSync(dirname(join(V, p)), { re
 // 5. Claude через сервер
 const transport = new StdioClientTransport({ command: process.execPath, args: [join(ROOT, 'mcp-dist/server/index.mjs')], env: { ...process.env, ONTOLENS_VAULT: V } });
 const client = new Client({ name: 'nw', version: '1' }); await client.connect(transport);
+// 3.2.3: сервер запущен (как Claude Desktop запускает расширение) — лампочка у кнопки загорается зелёной сама
+try { await page.waitForSelector('.cl-lamp.up', { timeout: 20000 }); } catch (e) { /* ниже — провал проверки */ }
+ok('лампочка: сервер запущен и видит корпус — зелёная, «Связь с Claude есть»', await page.locator('.cl-lamp.up').count() === 1 && /Связь с Claude есть/.test(await page.locator('.cl-ask').getAttribute('data-tip')), await page.locator('.cl-lamp').getAttribute('class'));
+await shot('03b-summary-claude-link');
 const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); const x = r.content[0].text; let data = x; try { data = JSON.parse(x); } catch (e) { /* текст */ } return { err: !!r.isError, data }; };
 let r = await call('list_corpora');
 ok('сервер: новая работа видна как корпус', !r.err && r.data.corpora.some((c) => c.ref === `${DIRNAME}/${VER}`), r.data);
@@ -318,7 +332,9 @@ await shot('13-version-fixed');
 await client.close();
 
 await browser.close(); server.close();
-ok('нет ошибок в консоли', R.console.length === 0, R.console);
+// 3.2.3: пока Claude Desktop закрыт, проверка лампочки (fetch к 127.0.0.1:47616) даёт в консоли браузера «ERR_CONNECTION_REFUSED» — это ожидаемо
+const consoleErr = R.console.filter((x) => !/ERR_CONNECTION_REFUSED/.test(x));
+ok('нет ошибок в консоли (кроме отказа соединения лампочки, пока сервера нет)', consoleErr.length === 0, consoleErr);
 writeFileSync(join(OUT, 'new-work-report.json'), JSON.stringify(R, null, 1));
 const failed = R.checks.filter((c) => !c.ok);
 console.log(JSON.stringify({ passed: R.checks.length - failed.length, failed: failed.map((c) => c.name), shots: readdirSync(SHOTS) }, null, 1));

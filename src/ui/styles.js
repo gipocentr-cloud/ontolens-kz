@@ -595,6 +595,13 @@ details.note ul{margin:6px 0 0;padding-left:18px}
 .tw-probhead{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .tw-plinks{display:flex;gap:10px;flex-wrap:wrap}
 .tw-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.cl-wrap{display:inline-flex;gap:8px;align-items:center}
+.cl-ask{display:inline-flex;align-items:center;gap:6px}
+.cl-lamp{display:inline-block;width:10px;height:10px;border-radius:50%;background:#9aa3ad;box-shadow:0 0 0 1px rgba(0,0,0,.25) inset}
+.cl-lamp.up{background:#22b14c;box-shadow:0 0 6px #22b14c}
+.cl-lamp.nocorpus{background:#f0b400;box-shadow:0 0 5px #f0b400}
+.cl-lamp.wait{background:#c9ced4}
+.cl-lamp.down{background:#9aa3ad}
 .tw-acts.col{flex-direction:column;align-items:stretch;margin-top:10px}
 .tw-acts.wrap{flex-wrap:wrap}
 .tw-hist{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px;font-size:13px}

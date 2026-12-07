@@ -10,6 +10,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { join } from 'node:path';
+import http from 'node:http';
+import { stat } from 'node:fs/promises';
 import {
   vaultRoot, inside, fileLines, listCorpora, EMPTY_HINT, loadCorpus, refreshRuns, sourceFiles, docFile, documentLines, extractLines, textIndexOf, docTextMap,
   writeRun, readRun, nextRunId, checkItem, signature, SOURCE_DIR, normPath, writeAtomic,
@@ -17,7 +19,7 @@ import {
 import { findConcept, findDoc, needsDecision, volume } from '../src/term/build.js';
 import { PROBLEM_TITLES, SEVERITY, worstOf } from '../src/term/problems.js';
 import { DECISION_STATUS, ascriptorsOf } from '../src/term/decisions.js';
-import { KIND_RU } from '../src/term/proposals.js';
+import { KIND_RU, pendingSchemeOf } from '../src/term/proposals.js';
 import { textRange, clausesOf, clauseAt, headingsOf } from '../src/term/extract.js';
 import { findTerm } from '../src/term/usage.js';
 import { foldText } from '../src/corpus/normalize.js';
@@ -31,7 +33,7 @@ export function isDefinitionLine(l) {
   return !!m && m[1].trim().split(/\s+/).length <= 6;
 }
 
-export const SERVER_VERSION = '3.2.26120702';
+export const SERVER_VERSION = '3.2.26120704';
 const NO_MODEL = '[текст не передаётся: у документа отметка «не отправлять в модель»]';
 
 const ok = (data) => ({ content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data, null, 1) }] });
@@ -66,6 +68,7 @@ export function makeServer() {
       'Перед предложением вызовите list_rejections: не предлагайте то, что редактор уже отклонил.',
       'Длинный документ: get_document_text с outline=true (оглавление с offset) или find="…" (поиск), затем страница с нужного offset. Пути можно писать с \\ или /.',
       'Очередь get_queue сразу даёт тексты определений: отдельный get_concept на каждое понятие не нужен.',
+      'Домены одним запуском: corpus_summary (схема) → get_queue kind=domains → start_run → propose_domain пачками; понятие, которое не ложится в схему, — propose_domain_scheme (прежние домены и новый) в том же запуске и propose_domain с новым кодом → finish_run.',
     ].join('\n'),
   });
   const corpusArg = z.string().describe('Корпус: «OntoLensF_<направление>/<версия>» из list_corpora, имя версии или направления (тогда последняя версия)');
@@ -266,7 +269,8 @@ export function makeServer() {
     const docText = await docTextMap(root, L);
     const schemeCodes = new Set(L.state.scheme.items.map((x) => x.code));
     for (const [k, pd] of L.pendingDocs) if (pd.file) { try { docText.set('pending:' + k, sourceText(await fileLines(root, L, pd.file))); } catch (e) { /* нет файла */ } }
-    const ctx = { idx: L.idx, st: L.state, decided: new Map(L.decided), schemeCodes, runId, docText, pendingDocs: L.pendingDocs, allowPendingDocs: true };
+    const ctx = { idx: L.idx, st: L.state, decided: new Map(L.decided), schemeCodes, runId, docText, pendingDocs: L.pendingDocs, allowPendingDocs: true,
+      pendingScheme: pendingSchemeOf(L.runs, L.state), allowPendingScheme: true };
     const seen = new Set(R.items.map((x) => x.id));
     const res = [];
     let n = R.items.length;
@@ -345,11 +349,11 @@ export function makeServer() {
     inputSchema: { corpus: corpusArg, run_id: runArg, doc: z.string(), items: z.array(defItem).min(1).max(500) } },
   wrap(async ({ corpus, run_id, doc, items }) => addItems(corpus, run_id, items.map((x) => ({ kind: 'definition', doc, ...x })))));
 
-  server.registerTool('propose_domain_scheme', { title: 'Предложить схему доменов', description: 'Новая схема доменов (не глубже двух уровней) и соответствие старых кодов новым. Заменяет схему только после принятия редактором.',
+  server.registerTool('propose_domain_scheme', { title: 'Предложить схему доменов', description: 'Новая схема доменов (не глубже двух уровней) и соответствие старых кодов новым. Заменяет схему только после принятия редактором. Чтобы добавить домен, передайте всю схему: прежние домены и новый. После этого в том же запуске propose_domain может ссылаться на новые коды — такие предложения ждут приёма схемы.',
     inputSchema: { corpus: corpusArg, run_id: runArg, items: z.array(z.object({ code: z.string(), title: z.string(), parent: z.string().optional() })).min(1), mapping: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional(), basis_text: z.string().optional() } },
   wrap(async ({ corpus, run_id, items, mapping, basis_text }) => addItems(corpus, run_id, [{ kind: 'scheme', items, mapping, note: basis_text }])));
 
-  server.registerTool('propose_domain', { title: 'Предложить домены', description: 'Домен понятия (код из схемы) и, при необходимости, дополнительные. Пакетом.',
+  server.registerTool('propose_domain', { title: 'Предложить домены', description: 'Домен понятия (код из схемы или из схемы, предложенной через propose_domain_scheme и ещё не разобранной) и, при необходимости, дополнительные. Пакетом до 500; все понятия корпуса можно распределить одним запуском: get_queue kind=domains (limit до 500) → propose_domain пачками → finish_run.',
     inputSchema: { corpus: corpusArg, run_id: runArg, items: z.array(z.object({ concept: z.string(), domain: z.string(), extra: z.array(z.string()).optional(), confidence: conf, basis })).min(1).max(500) } },
   wrap(async ({ corpus, run_id, items }) => addItems(corpus, run_id, items.map((x) => ({ kind: 'domain', ...x })))));
 
@@ -376,9 +380,44 @@ export function makeServer() {
   return server;
 }
 
+/* ======================= связь с приложением (3.2.3): лампочка у кнопки «Отправить в Claude» =======================
+   Пока Claude Desktop держит сервер запущенным, он слушает только 127.0.0.1:ONTOLENS_PORT (47616) и отвечает на
+   GET /ontolens/hello: имя, версия и — если передан ?corpus= — есть ли такой корпус в хранилище («found» | «missing»).
+   Ничего не принимает и не пишет; путь хранилища и содержимое корпусов наружу не отдаёт. ONTOLENS_LINK=off — выключить. */
+export const LINK_PORT = +(process.env.ONTOLENS_PORT || 47616);
+export function startLink(root, port = LINK_PORT) {
+  const send = (res, code, obj) => {
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Allow-Private-Network': 'true', 'Cache-Control': 'no-store' });
+    res.end(obj == null ? '' : JSON.stringify(obj));
+  };
+  const srv = http.createServer(async (req, res) => {
+    if (req.method === 'OPTIONS') return send(res, 204, null);
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (req.method !== 'GET' || u.pathname !== '/ontolens/hello') return send(res, 404, { ok: false });
+    const out = { ok: true, name: 'ontolens-mcp', version: SERVER_VERSION };
+    const ref = (u.searchParams.get('corpus') || '').slice(0, 300);
+    if (ref) {
+      try {
+        const want = normPath(ref).toLowerCase();
+        const list = await listCorpora(root);
+        let hit = list.some((c) => [c.ref, c.version, c.direction].filter(Boolean).some((x) => normPath(String(x)).toLowerCase() === want));
+        // новая версия без корпуса (шаг «Начало работы») — есть папка версии: Claude её увидит через add_document
+        if (!hit && !want.includes('..')) hit = await stat(join(root, ...normPath(ref).split('/'))).then((x) => x.isDirectory(), () => false);
+        out.corpus = hit ? 'found' : 'missing';
+      } catch (e) { out.corpus = 'missing'; }
+    }
+    send(res, 200, out);
+  });
+  srv.on('error', () => { /* порт занят (второй экземпляр) — без лампочки, инструменты работают */ });
+  srv.listen(port, '127.0.0.1');
+  return srv;
+}
+
 // запуск как процесс (stdio)
 const isMain = process.argv[1] && /(server|index)\.m?js$/.test(process.argv[1]) && !process.env.ONTOLENS_MCP_NO_MAIN;
 if (isMain) {
   const server = makeServer();
   await server.connect(new StdioServerTransport());
+  if (process.env.ONTOLENS_LINK !== 'off') { try { startLink(vaultRoot()).unref(); } catch (e) { /* без лампочки */ } }
 }

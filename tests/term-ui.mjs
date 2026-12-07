@@ -280,7 +280,7 @@ await page.locator('.tw-scroll').evaluate((el) => { el.scrollTop = 60000; el.dis
 await page.waitForTimeout(150);
 ok('прокрутка: строки отрисовываются в видимой области', await page.locator('.tw-vbody .tw-row').count() > 10);
 
-const consoleErr = R.console.filter((x) => !/favicon/.test(x));
+const consoleErr = R.console.filter((x) => !/favicon|ERR_CONNECTION_REFUSED/.test(x));   // 3.2.3: лампочка «Отправить в Claude» без запущенного сервера
 ok('без ошибок в консоли', consoleErr.length === 0, consoleErr);
 writeFileSync(join(OUT, 'term-ui-report.json'), JSON.stringify(R, null, 1));
 await browser.close();

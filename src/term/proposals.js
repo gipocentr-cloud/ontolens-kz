@@ -97,8 +97,15 @@ export function checkItem(it, ctx) {
     }
     case 'domain': {
       concept(it.concept);
-      if (!ctx.schemeCodes.has(it.domain)) err.push(`Нет домена «${it.domain || '—'}» в схеме.`);
-      for (const x of it.extra || []) if (!ctx.schemeCodes.has(x)) err.push(`Нет дополнительного домена «${x}» в схеме.`);
+      // 3.2.3: домен из новой схемы, предложенной в том же или другом запуске, — «ждёт схему», а не ошибка
+      const dom = (code, label) => {
+        if (ctx.schemeCodes.has(code)) return;
+        const ps = ctx.pendingScheme ? ctx.pendingScheme.get(code) : null;
+        if (!ps) err.push(`Нет ${label} «${code || '—'}» в схеме.`);
+        else if (!ctx.allowPendingScheme) err.push(`Сначала примите схему доменов (запуск ${ps.run}): в ней появляется домен «${code}».`);
+      };
+      dom(it.domain, 'домена');
+      for (const x of it.extra || []) dom(x, 'дополнительного домена');
       break;
     }
     case 'scheme': {
@@ -276,6 +283,16 @@ export function sampleIds(ids, seed) {
   const a = ids.slice();
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a.slice(0, n);
+}
+
+/** Коды доменов из схем, предложенных в запусках и ещё не разобранных редактором: код → {run, item}. */
+export function pendingSchemeOf(runs, st) {
+  const m = new Map();
+  for (const r of runs) for (const it of r.items) {
+    if (it.kind !== 'scheme' || it.check_errors || (st.proposalStatus[r.run.id] || {})[it.id]) continue;
+    for (const x of it.items || []) if (x && x.code) m.set(x.code, { run: r.run.id, item: it.id });
+  }
+  return m;
 }
 
 /** Документы, предложенные в запусках и ещё не разобранные редактором: обозначение (свёрнутое) → {code, run, file}. */
