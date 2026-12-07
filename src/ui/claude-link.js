@@ -11,7 +11,7 @@
  */
 export const LINK_PORT = 47616;
 const HELLO = `http://127.0.0.1:${LINK_PORT}/ontolens/hello`;
-const POLL_MS = 8000;
+export const POLL_MS = 8000;
 
 /** Состояние связи: wait — ещё не проверяли; up — сервер отвечает и видит корпус; nocorpus — отвечает, корпуса нет; down — не отвечает. */
 export const LINK = { state: 'wait', version: '', corpus: '', checked: 0 };
@@ -50,6 +50,17 @@ async function probe() {
   } catch (e) { st = 'down'; }
   LINK.state = st; LINK.version = ver; LINK.corpus = ref; LINK.checked = Date.now();
   paint();
+  for (const fn of ticks) { try { await fn(); } catch (e) { /* следующий опрос */ } }
+}
+
+const ticks = new Set();
+/** Вызывать fn при каждом опросе лампочки (3.2.4: перечитать очередь задач). */
+export function onTick(fn) { ticks.add(fn); return () => ticks.delete(fn); }
+
+/** Лампочка отдельно (для строки статуса задачи); подсказку ставит ближайший .cl-ask. */
+export function lampEl(h, ref) {
+  watch(ref);
+  return h('span', { class: 'cl-lamp ' + LINK.state, 'aria-hidden': 'true' });
 }
 
 /** Перекрасить все лампочки на странице без перерисовки экрана. */

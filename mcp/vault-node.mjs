@@ -13,6 +13,7 @@ import { docxToParagraphs, decodeText, mdToLines } from '../src/term/extract.js'
 import { textIndex } from '../src/term/usage.js';
 import { parseRunFile, signature, checkItem, pendingDocsOf } from '../src/term/proposals.js';
 import { sourceText } from '../src/term/verify.js';
+import { parseTask, TASK_DIR } from '../src/term/tasks.js';
 
 export const SOURCE_DIR = 'Источник';
 export const WORK_DIR = 'work';
@@ -264,3 +265,22 @@ export async function nextRunId(L, today) {
 }
 
 export { checkItem, signature, basename, dirname, exists };
+
+/** Очередь задач (3.2.4): все work\tasks\task-*.json во всех версиях хранилища. → [{ task, file, ref }] */
+export async function scanTasks(root) {
+  const out = [];
+  if (!(await isDir(root))) throw new Error(`Папка хранилища не найдена: ${root}. ${EMPTY_HINT}`);
+  for (const d of await readdir(root).catch(() => [])) {
+    if (!d.startsWith(DIR_PREFIX)) continue;
+    for (const v of await readdir(join(root, d)).catch(() => [])) {
+      const td = join(root, d, v, WORK_DIR, TASK_DIR);
+      for (const f of await readdir(td).catch(() => [])) {
+        if (!/^task-.*\.json$/i.test(f)) continue;
+        const t = parseTask(await readFile(join(td, f), 'utf8').catch(() => ''));
+        if (t) out.push({ task: t, file: join(td, f), ref: `${d}/${v}` });
+      }
+    }
+  }
+  out.sort((a, b) => a.task.created.localeCompare(b.task.created));
+  return out;
+}

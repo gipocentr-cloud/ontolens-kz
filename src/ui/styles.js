@@ -602,6 +602,13 @@ details.note ul{margin:6px 0 0;padding-left:18px}
 .cl-lamp.nocorpus{background:#f0b400;box-shadow:0 0 5px #f0b400}
 .cl-lamp.wait{background:#c9ced4}
 .cl-lamp.down{background:#9aa3ad}
+.cl-status{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--line,#ccc);border-radius:6px;background:#f7faf9}
+.tw-queue{margin:-4px 0 12px;font-size:13px}
+.tw-qlist{margin:4px 0 6px;padding-left:18px}
+.tw-qlist .q-st{display:inline-block;min-width:118px;font-weight:600}
+.tw-qlist .q-done .q-st{color:#1c7c3a}.tw-qlist .q-failed .q-st{color:#a33}.tw-qlist .q-taken .q-st{color:#b07800}
+.tw-how summary{cursor:pointer;color:var(--teal,#0a6)}
+.tw-how ol{margin:4px 0 0;padding-left:20px;display:grid;gap:2px}
 .tw-acts.col{flex-direction:column;align-items:stretch;margin-top:10px}
 .tw-acts.wrap{flex-wrap:wrap}
 .tw-hist{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px;font-size:13px}

@@ -18,7 +18,8 @@ import { diffWords, termKey, foldText } from '../corpus/normalize.js';
 import { STATUSES, parseCSV } from '../corpus/glossary.js';
 import { docxToParagraphs } from '../term/extract.js';
 import { textIndex, conceptUsage } from '../term/usage.js';
-import { askClaudeButton } from './claude-link.js';
+import { askClaudeButton, lampEl, onTick } from './claude-link.js';
+import { makeTask, parseTask, openTaskOf, statusLine, TASK_STATUS, HOW_IT_WORKS } from '../term/tasks.js';
 
 export const TERM_VIEWS = ['tsum', 'tdoc', 'treg', 'tdom', 'tprop', 'tchk', 'tfin'];
 const ROW_H = 36;
@@ -91,6 +92,64 @@ export function makeTermUI(d) {
     // предложения, загруженные вручную (вне хранилища), хранятся в браузере вместе с работой
     for (const r of t.ctx.state.localRuns || []) if (!runs.some((x) => x.run.id === r.run.id)) runs.push(r);
     t.runs = runs;
+    await loadTasks();
+  }
+
+  // ================================================================ очередь задач для Claude (3.2.4)
+  async function loadTasks() {
+    const t = T();
+    const files = d.readTasks ? await d.readTasks().catch(() => []) : [];
+    t.tasks = files.map((f) => parseTask(f.text)).filter(Boolean).sort((a, b) => a.created.localeCompare(b.created));
+    return t.tasks;
+  }
+  const taskSig = (list) => (list || []).map((x) => x.id + ':' + x.status).join('|');
+  // при каждом опросе лампочки — перечитать очередь; задача выполнена → перечитать предложения
+  onTick(async () => {
+    const t = T();
+    if (!t || !d.canQueue || !d.canQueue()) return;
+    const before = new Map((t.tasks || []).map((x) => [x.id, x.status]));
+    const sig = taskSig(t.tasks);
+    await loadTasks();
+    if (taskSig(t.tasks) === sig) return;
+    if (t.tasks.some((x) => x.status === 'done' && before.get(x.id) !== 'done')) { await loadRuns(); await loadTexts(); recompute(); }
+    render();
+  });
+
+  /** Действие «попросить Claude»: в хранилище — очередь задач; вне хранилища — открыть чат с запросом. */
+  function claudeAction(kind, prompt, primary) {
+    const t = T();
+    if (!(d.canQueue && d.canQueue())) return askClaudeButton(d, prompt, { primary });
+    const open = openTaskOf(t.tasks || [], kind);
+    const copy = h('button.linkbtn.cl-copy', { onclick: async () => { try { await navigator.clipboard.writeText(prompt); toast('Запрос скопирован.'); } catch (e) { toast('Буфер обмена недоступен.'); } },
+      'data-tip': 'Запасной путь: скопировать текст задачи и вставить в любой чат Claude' }, 'скопировать');
+    if (open) {
+      const cancel = open.status === 'queued' ? h('button.linkbtn', { onclick: async () => {
+        await d.writeTask(open.id + '.json', JSON.stringify({ ...open, status: 'failed', finished: new Date().toISOString(), summary: 'снята редактором' }, null, 1));
+        await loadTasks(); render();
+      } }, 'убрать из очереди') : null;
+      return h('span.cl-wrap', h('span.cl-ask.cl-status', { role: 'status' }, lampEl(h, d.corpusRef), ' ', h('b', open.title + ': '), statusLine(open)), cancel, copy);
+    }
+    const put = async () => {
+      const task = makeTask({ corpus: d.corpusRef(), kind, instruction: prompt, by: who() });
+      try { await d.writeTask(task.id + '.json', JSON.stringify(task, null, 1)); }
+      catch (e) { toast('Задача не записана: ' + (e.message || e), null, null, true); return; }
+      await loadTasks(); render();
+      toast('Задача в очереди. В Claude Desktop напишите: работай');
+    };
+    return h('span.cl-wrap',
+      h('button.btn.cl-ask' + (primary ? '.primary' : ''), { onclick: put, 'aria-label': 'Поставить в очередь Claude' }, lampEl(h, d.corpusRef), ' Поставить в очередь Claude'),
+      copy);
+  }
+
+  /** «Очередь Claude» и «Как это работает» — под блоком «что попросить». */
+  function queueBlock() {
+    const t = T();
+    if (!(d.canQueue && d.canQueue())) return null;
+    const last = (t.tasks || []).slice(-5).reverse();
+    return h('section.tw-queue', { 'aria-label': 'Очередь Claude' },
+      last.length ? h('div', h('b', 'Очередь Claude'), h('ul.tw-qlist', ...last.map((x) => h('li', { class: 'q-' + x.status }, h('span.q-st', TASK_STATUS[x.status]), ' ', x.title, ' — ', h('span.sub', statusLine(x))))))
+        : null,
+      h('details.tw-how', h('summary', 'Как это работает'), h('ol', ...HOW_IT_WORKS.map((x) => h('li', x)))));
   }
 
   let lastCorpusSig = null;
@@ -281,6 +340,7 @@ export function makeTermUI(d) {
         t.corpus.documents.length || t.pending ? h('button.btn.primary.big#tw-continue', { onclick: () => go(next) }, `Продолжить: ${next.next}`) : null),
       t.loadError ? h('div.tw-warn', { role: 'alert' }, 'Работа не прочитана из папки: ' + t.loadError + '. Начата заново; прежние файлы не перезаписаны, пока вы ничего не меняете.') : null,
       t.corpus.documents.length ? nextAskBlock() : startBlock(),
+      queueBlock(),
       h('div.tw-cards', ...st.map((s) => h('button.tw-card', { class: s.done ? 'done' : '', onclick: () => go(s) },
         h('span.n', String(s.n)), h('b', s.title), h('span', (s.done ? '✓ ' : '') + s.text)))),
       h('div.tw-cols',
@@ -302,16 +362,16 @@ export function makeTermUI(d) {
     if (t.pending) return { what: `Сначала разберите ${t.pending} предложений Claude на шаге «Предложения».`, view: 'tprop' };
     const noText = t.corpus.documents.filter((x) => !(st.docs[x.id] && st.docs[x.id].file) && !x.file && !t.corpus.definitions.some((y) => y.doc === x.id));
     if (noText.length && (t.sources || []).length > t.corpus.documents.length)
-      return { what: 'В «Источнике» есть документы, которых ещё нет в корпусе.', prompt: `Добавь в корпус OntoLens ${ref} документы из папки «Источник», которых в нём ещё нет, и извлеки из них определения терминов с номерами пунктов.` };
+      return { kind: 'documents', what: 'В «Источнике» есть документы, которых ещё нет в корпусе.', prompt: `Добавь в корпус OntoLens ${ref} документы из папки «Источник», которых в нём ещё нет, и извлеки из них определения терминов с номерами пунктов.` };
     // объединение нужно только для Д3 и для сокращения, определённого отдельным понятием (Т4 «краткая форма»); Т0 закрывается решением
     if (open('Д3') || t.probs.list.some((p) => p.code === 'Т4' && /:short$/.test(p.id) && p.status !== 'closed'))
-      return { what: 'Есть возможные синонимы и сокращения: одно понятие под разными терминами.', prompt: `В корпусе OntoLens ${ref} разбери проблемы Д3 и Т4 (краткая форма). Где это одно понятие — предложи объединение (propose_merge) с основанием. Где разные понятия — отметь это. Домены и решения пока не предлагай.` };
+      return { kind: 'merge', what: 'Есть возможные синонимы и сокращения: одно понятие под разными терминами.', prompt: `В корпусе OntoLens ${ref} разбери проблемы Д3 и Т4 (краткая форма). Где это одно понятие — предложи объединение (propose_merge) с основанием. Где разные понятия — отметь это. Домены и решения пока не предлагай.` };
     const noDom = idx.list.filter((e) => !st.assign[e.id]).length;
-    if (noDom) return { what: `Понятий без домена: ${noDom}.`, prompt: `Распредели все понятия корпуса OntoLens ${ref} по доменам текущей схемы, одним запуском предложений (очередь domains в get_queue, propose_domain пакетами); для каждого — основание. Если понятие не ложится в схему — предложи в этом же запуске новую схему доменов (propose_domain_scheme: прежние домены и новые) и отнеси понятие к новому домену; не подбирай домен наугад.` };
+    if (noDom) return { kind: 'domains', what: `Понятий без домена: ${noDom}.`, prompt: `Распредели все понятия корпуса OntoLens ${ref} по доменам текущей схемы, одним запуском предложений (очередь domains в get_queue, propose_domain пакетами); для каждого — основание. Если понятие не ложится в схему — предложи в этом же запуске новую схему доменов (propose_domain_scheme: прежние домены и новые) и отнеси понятие к новому домену; не подбирай домен наугад.` };
     const needDec = idx.list.filter((e) => needsDecision(e, t.probs.openByConcept) && !(e.decision && e.decision.status === 'accepted')).length;
-    if (needDec) return { what: `Понятий, которым нужно решение: ${needDec}.`, prompt: `В корпусе OntoLens ${ref} предложи решения по понятиям из очереди decisions: дескриптор, какие термины заменить, какое определение принять и почему. Определение бери из действующего документа высшего ранга; если такого нет — предложи новую редакцию и скажи об этом.` };
+    if (needDec) return { kind: 'decisions', what: `Понятий, которым нужно решение: ${needDec}.`, prompt: `В корпусе OntoLens ${ref} предложи решения по понятиям из очереди decisions: дескриптор, какие термины заменить, какое определение принять и почему. Определение бери из действующего документа высшего ранга; если такого нет — предложи новую редакцию и скажи об этом.` };
     const noKk = idx.list.filter((e) => e.decision && e.decision.status === 'accepted' && !(e.decision.descriptor.kk && e.decision.descriptor.kk.term)).length;
-    if (noKk) return { what: `Принятых решений без казахского дескриптора: ${noKk}. Это можно сделать позже, вместе с экспертом.`, prompt: `В корпусе OntoLens ${ref} предложи казахские дескрипторы для понятий из очереди kk — только если они есть в документах; иначе отметь, что нужен эксперт.` };
+    if (noKk) return { kind: 'kk', what: `Принятых решений без казахского дескриптора: ${noKk}. Это можно сделать позже, вместе с экспертом.`, prompt: `В корпусе OntoLens ${ref} предложи казахские дескрипторы для понятий из очереди kk — только если они есть в документах; иначе отметь, что нужен эксперт.` };
     return null;
   }
   function nextAskBlock() {
@@ -321,7 +381,7 @@ export function makeTermUI(d) {
     return h('section.tw-start.tw-next', { 'aria-label': 'Что дальше' },
       h('h2', 'Что попросить у Claude дальше'),
       h('p', a.what),
-      ta, a.prompt ? h('div.tw-acts', askClaudeButton(d, a.prompt), h('span.sub', ' Когда Claude закончит — «Предложения» → «Перечитать папку».'))
+      ta, a.prompt ? h('div.tw-acts', claudeAction(a.kind, a.prompt, false), d.canQueue && d.canQueue() ? null : h('span.sub', ' Когда Claude закончит — «Предложения» → «Перечитать папку».'))
         : h('button.btn.primary', { onclick: () => { S.view = a.view; render(); } }, 'Открыть предложения'));
   }
 
@@ -338,8 +398,8 @@ export function makeTermUI(d) {
         h('li', h('b', files.length ? `В «Источнике» документов: ${files.length}. ` : 'В «Источнике» пока нет документов. '),
           files.length ? h('span.sub', files.slice(0, 12).join(' · ') + (files.length > 12 ? ` · и ещё ${files.length - 12}` : ''))
             : h('span.sub', 'Положите MD, DOCX, PDF или TXT в папку «Источник» направления и нажмите «Перечитать папку» на шаге «Предложения».')),
-        h('li', h('b', 'Попросите Claude разобрать документы. '), h('span.sub', 'Кнопка откроет новый чат Claude Desktop (с расширением OntoLens) с этим запросом — останется нажать Enter. Лампочка: зелёная — связь есть, жёлтая — расширение не видит корпус, серая — нет связи.'),
-          ta, h('div.tw-acts', askClaudeButton(d, prompt, { primary: !t.pending }))),
+        h('li', h('b', 'Попросите Claude разобрать документы. '), h('span.sub', d.canQueue && d.canQueue() ? 'Поставьте задачу в очередь, затем в Claude Desktop с расширением OntoLens напишите «работай».' : 'Кнопка откроет новый чат Claude Desktop (с расширением OntoLens) с этим запросом — останется нажать Enter.'),
+          ta, h('div.tw-acts', claudeAction('documents', prompt, !t.pending))),
         h('li', h('b', 'Когда Claude закончит — разберите предложения. '),
           h('span.sub', 'Сначала примите документы, затем определения. Дальше приложение само найдёт дубли и расхождения.'), ' ',
           h('button.btn' + (t.pending ? '.primary' : ''), { onclick: () => { S.view = 'tprop'; render(); } }, t.pending ? `Предложения (${t.pending})` : 'Открыть предложения'))));

@@ -1,6 +1,6 @@
 {
   "name": "ontolens",
-  "version": "3.2.3",
+  "version": "3.2.4",
   "description": "OntoLens — визуализатор прикладных онтологий для экспертной валидации",
   "scripts": {
     "data": "python3 build/make_demo_data.py && python3 build/make_stress.py",

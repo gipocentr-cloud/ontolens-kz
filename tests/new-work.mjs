@@ -111,19 +111,25 @@ const VER = `${today}-Seismic-terms-v0.1`;
 const start = await page.locator('.tw-start').innerText();
 ok('сводка: «Начало работы» — 2 документа в «Источнике»', /документов: 2/.test(start) && /SNiP-II-7-81-seism\.md/.test(start), start);
 ok('сводка: готовый запрос для Claude с точной ссылкой на корпус', (await page.locator('.tw-prompt').inputValue()).includes(`${DIRNAME}/${VER}`));
-ok('шаг 1 в полосе шагов: «пока нет»; главная кнопка — «Отправить в Claude» с лампочкой (3.2.3)', /1 Документы\s*пока нет/.test(await page.locator('.tw-steps').innerText()) && await page.locator('#tw-continue').count() === 0
-  && (await page.locator('.tw-start button.primary').innerText()).trim() === 'Отправить в Claude' && await page.locator('.tw-start button.primary .cl-lamp').count() === 1);
+ok('шаг 1 в полосе шагов: «пока нет»; главная кнопка — «Поставить в очередь Claude» с лампочкой (3.2.4)', /1 Документы\s*пока нет/.test(await page.locator('.tw-steps').innerText()) && await page.locator('#tw-continue').count() === 0
+  && (await page.locator('.tw-start button.primary').innerText()).trim() === 'Поставить в очередь Claude' && await page.locator('.tw-start button.primary .cl-lamp').count() === 1);
 await page.waitForSelector('.cl-lamp:not(.wait)', { timeout: 5000 });
 ok('лампочка: сервера нет — серая, подсказка «Нет связи с Claude»', await page.locator('.cl-lamp.down').count() === 1 && /Нет связи с Claude/.test(await page.locator('.cl-ask').getAttribute('data-tip')));
-await page.evaluate(() => { window.__opened = []; const o = HTMLAnchorElement.prototype.click; HTMLAnchorElement.prototype.click = function () { if (this.href.startsWith('claude:')) window.__opened.push(this.href); else o.call(this); }; });
-await page.locator('.tw-start button.cl-ask').click();
-await page.waitForFunction(() => window.__opened.length > 0, null, { timeout: 3000 }).catch(() => {});
-const opened = await page.evaluate(() => window.__opened);
+ok('«Как это работает» — свёрнутый блок со словом «работай»', await page.locator('details.tw-how').count() === 1 && !(await page.locator('details.tw-how').getAttribute('open')) && /«работай»/.test(await page.locator('details.tw-how').textContent()));
 const askText = await page.locator('.tw-prompt').inputValue();
-ok('кнопка: открывает новый чат Claude Desktop со вписанным запросом (claude://claude.ai/new?q=…)', opened.length === 1 && opened[0].startsWith('claude://claude.ai/new?q=') && decodeURIComponent(opened[0].split('?q=')[1]) === askText, opened);
-ok('кнопка: запрос заодно в буфере обмена', (await page.evaluate(() => navigator.clipboard.readText())) === askText);
+await page.locator('.tw-start button.cl-ask').click();
+await page.waitForSelector('.tw-start .cl-status', { timeout: 5000 });
+ok('кнопка: задача в очереди, вместо кнопки — статус «в очереди … напишите «работай»»', /Добавить документы и извлечь определения:\s*в очереди с \d\d:\d\d — напишите «работай»/.test(await page.locator('.tw-start .cl-status').innerText()) && await page.locator('.tw-start button.cl-ask').count() === 0, await page.locator('.tw-start').innerText());
+const qfiles = await page.evaluate(async ({ dir }) => {
+  const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('OntoLens_Files');
+  const out = []; const d = await root.getDirectoryHandle(dir);
+  for await (const [vn, vh] of d.entries()) { if (vh.kind !== 'directory' || !/v0\.1$/.test(vn)) continue; const td = await (await vh.getDirectoryHandle('work')).getDirectoryHandle('tasks'); for await (const [n, h] of td.entries()) out.push({ n, t: await (await h.getFile()).text() }); }
+  return out;
+}, { dir: DIRNAME });
+const qt = qfiles.length === 1 ? JSON.parse(qfiles[0].t) : null;
+ok('задача записана в work\\tasks папки версии: вид, корпус, инструкция', qt && /^task-\d{6}-\d{6}-documents\.json$/.test(qfiles[0].n) && qt.kind === 'documents' && qt.status === 'queued' && qt.corpus === `${DIRNAME}/${VER}` && qt.instruction === askText, qfiles);
 await page.getByRole('button', { name: 'скопировать', exact: true }).click();
-ok('запасной путь «скопировать» остался', (await page.evaluate(() => navigator.clipboard.readText())).startsWith('Добавь в корпус OntoLens'));
+ok('запасной путь «скопировать» остался', (await page.evaluate(() => navigator.clipboard.readText())) === askText);
 await shot('03-summary-start');
 
 // 4. структура в OPFS → зеркало на диск для сервера
@@ -133,7 +139,7 @@ let tree = await page.evaluate(async () => {
   await walk(await (await navigator.storage.getDirectory()).getDirectoryHandle('OntoLens_Files'), '');
   return out;
 });
-ok('на диске: documents.csv с заголовком и два MD в «Источнике» направления', Object.keys(tree).sort().join('|') === [`${DIRNAME}/${VER}/corpus/documents.csv`, ...Object.keys(MD).map((n) => `${DIRNAME}/Источник/${n}`)].sort().join('|'), Object.keys(tree));
+ok('на диске: documents.csv с заголовком, два MD в «Источнике» направления и задача в очереди', Object.keys(tree).sort().join('|') === [`${DIRNAME}/${VER}/corpus/documents.csv`, `${DIRNAME}/${VER}/work/tasks/${qfiles[0].n}`, ...Object.keys(MD).map((n) => `${DIRNAME}/Источник/${n}`)].sort().join('|'), Object.keys(tree));
 const V = '/tmp/ontolens-newwork'; rmSync(V, { recursive: true, force: true });
 for (const [p, b] of Object.entries(tree)) { mkdirSync(dirname(join(V, p)), { recursive: true }); writeFileSync(join(V, p), Buffer.from(b)); }
 
@@ -147,6 +153,16 @@ await shot('03b-summary-claude-link');
 const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); const x = r.content[0].text; let data = x; try { data = JSON.parse(x); } catch (e) { /* текст */ } return { err: !!r.isError, data }; };
 let r = await call('list_corpora');
 ok('сервер: новая работа видна как корпус', !r.err && r.data.corpora.some((c) => c.ref === `${DIRNAME}/${VER}`), r.data);
+// 3.2.4: «работай» — Claude берёт задачу из очереди
+r = await call('list_tasks');
+ok('«работай»: list_tasks — одна задача «документы» с корпусом и подсказкой порядка', !r.err && r.data.to_do.length === 1 && r.data.to_do[0].kind === 'documents' && r.data.to_do[0].corpus === `${DIRNAME}/${VER}` && /take_task/.test(r.data.how), r.data);
+const TASK = r.data.to_do[0].task_id;
+r = await call('take_task', { task_id: TASK, model: 'claude-opus-5-5' });
+ok('take_task: инструкция редактора и порядок шагов', !r.err && r.data.instruction === askText && /add_document/.test(r.data.steps), r.data);
+r = await call('take_task', { task_id: TASK });
+ok('второй чат ту же задачу не возьмёт', r.err && /уже выполняет/.test(r.data), r.data);
+r = await call('list_tasks');
+ok('взятая задача — не в to_do', !r.err && r.data.to_do.length === 0 && r.data.in_progress_elsewhere.length === 1, r.data);
 const C = 'SEISMIC';
 r = await call('list_documents', { corpus: C });
 ok('сервер: оба MD — непривязанные файлы', !r.err && r.data.unbound_source_files.length === 2, r.data);
@@ -170,6 +186,14 @@ r = await call('propose_definitions', { corpus: C, run_id: run, doc: 'СН-С 2.
 ok('определения второго MD прошли проверку', !r.err && r.data.failed_check === 0, r.data.items);
 r = await call('finish_run', { corpus: C, run_id: run });
 ok('сверка числа определений по MD', !r.err && (r.data.reconciliation || []).length === 2 && r.data.reconciliation.every((x) => !x.note), r.data.reconciliation);
+r = await call('complete_task', { task_id: TASK, status: 'done', run_id: run, summary: '2 документа и 7 определений — разберите в «Предложениях».' });
+ok('complete_task: выполнено, очередь пуста', !r.err && r.data.status === 'done' && r.data.left_in_queue === 0, r.data);
+const taskText = readFileSync(join(V, DIRNAME, VER, 'work', 'tasks', TASK + '.json'), 'utf8');
+await page.evaluate(async ({ dir, ver, name, text }) => {
+  const root = await (await navigator.storage.getDirectory()).getDirectoryHandle('OntoLens_Files');
+  const w = await (await (await (await (await (await root.getDirectoryHandle(dir)).getDirectoryHandle(ver)).getDirectoryHandle('work')).getDirectoryHandle('tasks')).getFileHandle(name)).createWritable();
+  await w.write(text); await w.close();
+}, { dir: DIRNAME, ver: VER, name: TASK + '.json', text: taskText });
 
 // 6. файл запуска → обратно в OPFS, «Перечитать папку»
 const runText = readFileSync(join(V, DIRNAME, VER, 'work', 'proposals', run + '.json'), 'utf8');
@@ -178,6 +202,10 @@ await page.evaluate(async ({ dir, ver, name, text }) => {
   const w = await (await (await (await (await (await root.getDirectoryHandle(dir)).getDirectoryHandle(ver)).getDirectoryHandle('work', { create: true })).getDirectoryHandle('proposals', { create: true })).getFileHandle(name, { create: true })).createWritable();
   await w.write(text); await w.close();
 }, { dir: DIRNAME, ver: VER, name: run + '.json', text: runText });
+try { await page.waitForSelector('.tw-qlist .q-done', { timeout: 20000 }); } catch (e) { /* ниже — провал */ }
+const qtxt = await page.locator('.tw-queue').innerText().catch(() => '');
+ok('приложение само видит «выполнено» с итогом Claude и подтягивает предложения', /выполнено\s+Добавить документы.*выполнено в \d\d:\d\d \(запуск run-/.test(qtxt.replace(/\n/g, ' ')) && /Предложений модели ждут решения|Сначала разберите/.test(await page.locator('body').innerText()), qtxt);
+await shot('03c-summary-task-done');
 await page.getByRole('button', { name: /Открыть предложения|Предложения \(/ }).first().click();
 await page.getByRole('button', { name: 'Перечитать папку' }).click();
 await page.waitForTimeout(800);

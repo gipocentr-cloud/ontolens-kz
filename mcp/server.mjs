@@ -14,8 +14,9 @@ import http from 'node:http';
 import { stat } from 'node:fs/promises';
 import {
   vaultRoot, inside, fileLines, listCorpora, EMPTY_HINT, loadCorpus, refreshRuns, sourceFiles, docFile, documentLines, extractLines, textIndexOf, docTextMap,
-  writeRun, readRun, nextRunId, checkItem, signature, SOURCE_DIR, normPath, writeAtomic,
+  writeRun, readRun, nextRunId, checkItem, signature, SOURCE_DIR, normPath, writeAtomic, scanTasks,
 } from './vault-node.mjs';
+import { TASK_STATUS, OPEN, isStale, HOW_IT_WORKS, TASK_ID_RE } from '../src/term/tasks.js';
 import { findConcept, findDoc, needsDecision, volume } from '../src/term/build.js';
 import { PROBLEM_TITLES, SEVERITY, worstOf } from '../src/term/problems.js';
 import { DECISION_STATUS, ascriptorsOf } from '../src/term/decisions.js';
@@ -33,7 +34,7 @@ export function isDefinitionLine(l) {
   return !!m && m[1].trim().split(/\s+/).length <= 6;
 }
 
-export const SERVER_VERSION = '3.2.26120704';
+export const SERVER_VERSION = '3.2.26120705';
 const NO_MODEL = '[текст не передаётся: у документа отметка «не отправлять в модель»]';
 
 const ok = (data) => ({ content: [{ type: 'text', text: typeof data === 'string' ? data : JSON.stringify(data, null, 1) }] });
@@ -67,6 +68,7 @@ export function makeServer() {
       'Каждое предложение снабжайте основанием: цитатой из текста с документом и пунктом. Цитата проверяется по тексту.',
       'Перед предложением вызовите list_rejections: не предлагайте то, что редактор уже отклонил.',
       'Длинный документ: get_document_text с outline=true (оглавление с offset) или find="…" (поиск), затем страница с нужного offset. Пути можно писать с \\ или /.',
+      'КОМАНДА «РАБОТАЙ». Если пользователь пишет «работай» (или «за работу», «выполни задачи OntoLens», «что в очереди») — это просьба выполнить очередь задач OntoLens, пояснений не нужно: list_tasks → для каждой задачи по порядку take_task → выполнить её инструкцию инструментами OntoLens (свой start_run … finish_run на задачу) → complete_task (done с run_id и итогом в 1–2 предложения, или failed с причиной). В конце — короткий отчёт: что сделано по каждой задаче и что редактору разобрать в «Предложениях». Очередь пуста — так и скажите и предложите поставить задачу кнопкой в OntoLens.',
       'Очередь get_queue сразу даёт тексты определений: отдельный get_concept на каждое понятие не нужен.',
       'Домены одним запуском: corpus_summary (схема) → get_queue kind=domains → start_run → propose_domain пачками; понятие, которое не ложится в схему, — propose_domain_scheme (прежние домены и новый) в том же запуске и propose_domain с новым кодом → finish_run.',
     ].join('\n'),
@@ -376,6 +378,61 @@ export function makeServer() {
       definition: z.object({ mode: z.enum(['doc', 'new', 'ref']), def: z.string().optional(), text: z.string().optional(), ref: z.string().optional() }),
       basis_text: z.string().describe('Почему этот дескриптор и это определение'), confidence: conf } },
   wrap(async (a) => addItems(a.corpus, a.run_id, [{ kind: 'decision', concept: a.concept, descriptor: a.descriptor, others: a.others, definition: a.definition, basis_text: a.basis_text, confidence: a.confidence }])));
+
+  // ======================================================== очередь задач (3.2.4): кнопка в OntoLens → «работай» в Claude Desktop
+  const PLAYBOOK = {
+    documents: 'list_documents (файлы в «Источнике» без документа) → start_run → add_document на каждый файл → get_document_text → propose_definitions по каждому документу → finish_run.',
+    merge: 'list_problems code=Д3 и code=Т4 → get_concept по спорным → start_run → propose_merge (одно понятие) с основанием; разные понятия не объединять → finish_run.',
+    domains: 'corpus_summary (схема) → list_rejections kind=domain → get_queue kind=domains limit=500 → start_run → propose_domain пачками; не ложится в схему — propose_domain_scheme (прежние домены и новый) и propose_domain с новым кодом → finish_run.',
+    decisions: 'get_queue kind=decisions → list_rejections kind=decision → start_run → propose_decision по каждому понятию (дескриптор, аскрипторы, определение, основание) → finish_run.',
+    kk: 'get_queue kind=kk → find_occurrences / get_concept → start_run → propose_decision с descriptor.kk только по тексту документов; нет в документах — flag_problem с пометкой «нужен эксперт» → finish_run.',
+  };
+  const taskView = (x) => ({ task_id: x.task.id, corpus: x.ref, kind: x.task.kind, title: x.task.title, status: x.task.status, status_ru: TASK_STATUS[x.task.status],
+    stale: isStale(x.task) || undefined, created: x.task.created, taken: x.task.taken, finished: x.task.finished, run_id: x.task.run_id, summary: x.task.summary });
+  async function findTask(id) {
+    if (!TASK_ID_RE.test(id || '')) throw new Error('Неверный task_id: ожидается вида task-ГГММДД-ЧЧММСС-<вид> из list_tasks.');
+    const x = (await scanTasks(root)).find((y) => y.task.id === id);
+    if (!x) throw new Error(`Задача ${id} не найдена в очереди (work\\tasks). Вызовите list_tasks.`);
+    return x;
+  }
+  const saveTask = (x) => writeAtomic(x.file, JSON.stringify(x.task, null, 1));
+
+  server.registerTool('list_tasks', { title: 'Очередь задач', description: 'Задачи, которые редактор поставил кнопкой «Поставить в очередь Claude» в приложении OntoLens. Вызывайте первым, когда пользователь пишет «работай». По умолчанию — только ждущие (в очереди и брошенные взятые); all=true — все, с выполненными.',
+    inputSchema: { all: z.boolean().optional(), corpus: z.string().optional().describe('Только задачи этого корпуса') }, annotations: { readOnlyHint: true } },
+  wrap(async ({ all = false, corpus }) => {
+    let list = await scanTasks(root);
+    if (corpus) { const c = normPath(corpus).toLowerCase(); list = list.filter((x) => x.ref.toLowerCase() === c || x.ref.toLowerCase().endsWith('/' + c) || x.ref.toLowerCase().startsWith(c + '/')); }
+    const open = list.filter((x) => x.task.status === 'queued' || isStale(x.task));
+    const busy = list.filter((x) => x.task.status === 'taken' && !isStale(x.task));
+    return { to_do: open.map(taskView), in_progress_elsewhere: busy.map(taskView), done: all ? list.filter((x) => !OPEN.has(x.task.status)).map(taskView) : undefined,
+      how: open.length ? 'По порядку: take_task → выполнить → complete_task. После всех — короткий отчёт пользователю.' : 'Очередь пуста. Скажите пользователю: задачу ставят кнопкой «Поставить в очередь Claude» в OntoLens (Сводка → «Что попросить у Claude дальше»).',
+      about: HOW_IT_WORKS };
+  }));
+
+  server.registerTool('take_task', { title: 'Взять задачу', description: 'Взять задачу из очереди (статус «Claude выполняет»): возвращает корпус, инструкцию редактора и порядок работы. Затем сделайте работу и вызовите complete_task.',
+    inputSchema: { task_id: z.string(), model: z.string().optional().describe('Ваша модель, например claude-opus-5-5') } },
+  wrap(async ({ task_id, model }) => {
+    const x = await findTask(task_id);
+    if (x.task.status === 'done') throw new Error(`Задача ${task_id} уже выполнена (${x.task.finished}).`);
+    if (x.task.status === 'taken' && !isStale(x.task)) throw new Error(`Задачу ${task_id} уже выполняет другой чат (с ${x.task.taken}). Возьмите следующую.`);
+    Object.assign(x.task, { status: 'taken', taken: new Date().toISOString(), model: model || x.task.model });
+    await saveTask(x);
+    return { task_id, corpus: x.ref, kind: x.task.kind, title: x.task.title, instruction: x.task.instruction, steps: PLAYBOOK[x.task.kind],
+      then: `start_run: corpus «${x.ref}», task «${x.task.title} (${task_id})». В конце — finish_run, затем complete_task с run_id.` };
+  }));
+
+  server.registerTool('complete_task', { title: 'Завершить задачу', description: 'Отметить задачу выполненной (done) или невыполненной (failed). summary — итог для редактора в 1–2 предложения: сколько предложений и что разобрать; для failed — причина.',
+    inputSchema: { task_id: z.string(), status: z.enum(['done', 'failed']), run_id: z.string().optional(), summary: z.string().max(600) } },
+  wrap(async ({ task_id, status, run_id, summary }) => {
+    const x = await findTask(task_id);
+    Object.assign(x.task, { status, finished: new Date().toISOString(), run_id: run_id || x.task.run_id, summary });
+    await saveTask(x);
+    const left = (await scanTasks(root)).filter((y) => y.task.status === 'queued' || isStale(y.task)).length;
+    return { task_id, status, left_in_queue: left, next: left ? 'Возьмите следующую: list_tasks → take_task.' : 'Очередь пуста — отчитайтесь пользователю.' };
+  }));
+
+  server.registerPrompt('work', { title: 'Работай — выполнить очередь OntoLens', description: 'Взять все задачи, поставленные в приложении OntoLens, выполнить по порядку и отчитаться.' },
+    () => ({ messages: [{ role: 'user', content: { type: 'text', text: 'работай' } }] }));
 
   return server;
 }

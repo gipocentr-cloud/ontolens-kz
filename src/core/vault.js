@@ -322,9 +322,21 @@ export async function readProposalFiles(ver) {
   return out;
 }
 
-async function copyDir(src, dst) {
+/** Очередь задач для Claude (3.2.4): work\tasks\task-*.json → [{name, text}]. */
+export async function readTaskFiles(ver) {
+  const wd = await subdir(ver.handle, WORK_DIR);
+  const td = wd ? await subdir(wd, 'tasks') : null;
+  if (!td) return [];
+  const out = [];
+  for (const e of await list(td)) if (e.kind === 'file' && /^task-.*\.json$/i.test(e.name)) { const t = await readText(td, e.name); if (t != null) out.push({ name: e.name, text: t }); }
+  return out;
+}
+
+async function copyDir(src, dst, rel = '') {
   for (const e of await list(src)) {
-    if (e.kind === 'directory') await copyDir(e.handle, await dst.getDirectoryHandle(e.name, { create: true }));
+    // очередь задач Claude не переносится в новую версию: иначе задачи выполнились бы дважды
+    if (e.kind === 'directory' && rel + e.name === WORK_DIR + '/tasks') continue;
+    if (e.kind === 'directory') await copyDir(e.handle, await dst.getDirectoryHandle(e.name, { create: true }), rel + e.name + '/');
     else {
       const f = await e.handle.getFile();
       const fh = await dst.getFileHandle(e.name, { create: true });

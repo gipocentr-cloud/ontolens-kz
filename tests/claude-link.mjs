@@ -13,6 +13,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { claudeLink, lampState, LINK_PORT } from '../src/ui/claude-link.js';
 import { checkItem, pendingSchemeOf } from '../src/term/proposals.js';
+import { makeTask, parseTask, isStale, openTaskOf, statusLine, TASK_ID_RE } from '../src/term/tasks.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT = join(ROOT, 'tests', 'out'); mkdirSync(OUT, { recursive: true });
@@ -28,6 +29,15 @@ ok('лампочка: чужой ответ — нет связи', lampState({ 
 ok('лампочка: наш сервер и корпус есть — up; корпуса нет — nocorpus', lampState({ ok: true, name: 'ontolens-mcp', corpus: 'found' }) === 'up' && lampState({ ok: true, name: 'ontolens-mcp', corpus: 'missing' }) === 'nocorpus');
 ok('порт по умолчанию 47616 (FEMcheck — 47615)', LINK_PORT === 47616);
 
+// ---- 1б. очередь задач (3.2.4)
+const T0 = makeTask({ corpus: 'OntoLensF_X/261207-x-v0.1', kind: 'domains', instruction: 'Распредели…', now: new Date(2026, 11, 7, 9, 5, 7) });
+ok('задача: имя task-ГГММДД-ЧЧММСС-вид, статус queued, исполнитель desktop', T0.id === 'task-261207-090507-domains' && TASK_ID_RE.test(T0.id) && T0.status === 'queued' && T0.runner === 'desktop', T0);
+ok('задача: разбор файла; чужой JSON — не задача', parseTask(JSON.stringify(T0)).id === T0.id && parseTask('{"a":1}') === null && parseTask('не json') === null);
+ok('задача: неизвестный вид не создаётся', (() => { try { makeTask({ kind: 'всё', corpus: 'x' }); return false; } catch (e) { return true; } })());
+const old = { ...T0, status: 'taken', taken: new Date(Date.now() - 3 * 3600e3).toISOString() };
+ok('взятая больше 2 ч назад — брошена, повторно не мешает поставить задачу', isStale(old) && openTaskOf([old], 'domains') === null && openTaskOf([T0], 'domains') === T0);
+ok('строка статуса: в очереди → «напишите «работай»»', /напишите «работай»/.test(statusLine(T0)) && /выполнено в \d\d:\d\d \(запуск run-1\): итог/.test(statusLine({ ...T0, status: 'done', finished: new Date().toISOString(), run_id: 'run-1', summary: 'итог' })));
+
 // ---- 2–3. сервер
 const SRC = '/tmp/ontolens-newwork';
 if (!existsSync(SRC)) { console.error('нет ' + SRC + ': сначала node tests/new-work.mjs'); process.exit(1); }
@@ -40,6 +50,14 @@ const transport = new StdioClientTransport({ command: process.execPath, args: [j
 const client = new Client({ name: 'cl', version: '1' }); await client.connect(transport);
 const call = async (name, args = {}) => { const r = await client.callTool({ name, arguments: args }); const x = r.content[0].text; let data = x; try { data = JSON.parse(x); } catch (e) { /* текст */ } return { err: !!r.isError, data }; };
 
+const pr = await client.listPrompts();
+ok('сервер: подсказка «work» (Работай) для меню «+» в Claude Desktop', pr.prompts.some((x) => x.name === 'work'), pr.prompts.map((x) => x.name));
+const inst = client.getInstructions() || '';
+ok('сервер: в инструкциях сказано, что делать со словом «работай»', /«работай»/.test(inst) && /list_tasks/.test(inst) && /complete_task/.test(inst));
+let rt = await call('list_tasks');
+ok('list_tasks: пустая очередь — подсказка, где ставить задачу', !rt.err && rt.data.to_do.length === 0 && /Поставить в очередь Claude/.test(rt.data.how), rt.data);
+rt = await call('take_task', { task_id: '../../secret' });
+ok('take_task: неверный id отклонён (без выхода из хранилища)', rt.err && /Неверный task_id/.test(rt.data), rt.data);
 const base = `http://127.0.0.1:${PORT}/ontolens/hello`;
 let h = null;
 for (let i = 0; i < 30 && !h; i++) { try { h = await (await fetch(base)).json(); } catch (e) { await new Promise((r) => setTimeout(r, 100)); } }

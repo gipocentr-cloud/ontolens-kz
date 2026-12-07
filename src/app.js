@@ -23,11 +23,11 @@ import { docxToParagraphs } from './term/extract.js';
 import { corpusProfile } from './corpus/glossary.js';
 import {
   fsSupported, scanVault, versionFiles, readReviewFiles, writeText, makeFileWorkStore, kvGet, kvSet, permission,
-  readTermWork, writeTermWork, readProposalFiles, copyVersion, nextVersionName, listSourceFiles, readSourceLines, writeSourceFile,
+  readTermWork, writeTermWork, readProposalFiles, readTaskFiles, copyVersion, nextVersionName, listSourceFiles, readSourceLines, writeSourceFile,
   treeFromFileList, readText, WORK_DIR, DIRECTION_PREFIX, createTermWork, safeName,
 } from './core/vault.js';
 
-const VERSION = '3.2.3 · 261207';
+const VERSION = '3.2.4 · 261207';
 
 // --------------------------------------------------------------------------
 //  Мини-DOM
@@ -2543,6 +2543,14 @@ const termDeps = { h, S, render: () => render(), toast: (...a) => toast(...a), d
   saveProposalFile: async (name, text) => {
     if (!S.vault.current || S.vault.readOnly) return false;
     await writeText(S.vault.current.ver.handle, `${WORK_DIR}/proposals/${name}`, text);
+    return true;
+  },
+  // 3.2.4: очередь задач для Claude — файлы work\tasks\ в папке версии
+  canQueue: () => !!(S.vault.current && !S.vault.readOnly),
+  readTasks: () => (S.vault.current ? readTaskFiles(S.vault.current.ver) : Promise.resolve([])),
+  writeTask: async (name, text) => {
+    if (!S.vault.current || S.vault.readOnly) return false;
+    await writeText(S.vault.current.ver.handle, `${WORK_DIR}/tasks/${name}`, text);
     return true;
   },
   onCorpusChanged: () => { if (S.cx) { cxUI.analyse(); rebuildCorpusModel(); } },
