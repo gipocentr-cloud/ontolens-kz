@@ -77,7 +77,7 @@ ok('хранилище: направление TIMSO найдено', /TIMSO/.te
 ok('хранилище: три версии, новая сверху с пометкой «последняя»', await page.locator('.vver').count() === 3 && /261116-TimsoOnt-KZ-v0\.2\.1/.test(await page.locator('.vver.latest').innerText()), await page.locator('.vver').allInnerTexts());
 ok('версия: сводка из metrics.json (понятия, положения, HermiT)', /99 понятий · 596 положений · HermiT: непротиворечива/.test(listText), listText);
 ok('версия: дата из имени папки', /16\.11\.2026/.test(listText));
-ok('версия: кнопки «Открыть», «Терминология», «Отчёт»', await page.locator('.vver.latest button').allInnerTexts().then((t) => t.join('|') === 'Открыть|Терминология|Отчёт'));
+ok('версия с корпусом: кнопки «Терминология» (главная), «Онтология», «Отчёт»', await page.locator('.vver.latest button').allInnerTexts().then((t) => t.join('|') === 'Терминология|Онтология|Отчёт') && /Терминология/.test(await page.locator('.vver.latest button.primary').innerText()));
 await page.screenshot({ path: join(OUT, '81-vault-list.png') });
 const AXE = readFileSync(join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
 async function axeCheck(p, name) {
@@ -96,7 +96,7 @@ await page.screenshot({ path: join(OUT, '82-vault-report.png') });
 await page.keyboard.press('Escape');
 
 // 3. открыть онтологию
-await page.locator('.vver.latest').getByRole('button', { name: 'Открыть' }).click();
+await page.locator('.vver.latest').getByRole('button', { name: 'Онтология' }).click();
 await page.waitForSelector('.topbar', { timeout: 60000 });
 const chip = await page.locator('.chip.vchip').innerText();
 ok('открыто: в шапке направление и версия', /TIMSO/.test(chip) && /261116-TimsoOnt-KZ-v0\.2\.1/.test(chip), chip);
@@ -149,7 +149,7 @@ ok('после перезапуска: отметка «открывали по�
 
 // 8. новый браузер (пустой localStorage): свои оценки подтягиваются из файла по имени эксперта
 await page.evaluate(() => { const ks = Object.keys(localStorage).filter((k) => k.startsWith('ontolens.review')); ks.forEach((k) => localStorage.removeItem(k)); });
-await page.locator('.vver.latest').getByRole('button', { name: 'Открыть' }).click();
+await page.locator('.vver.latest').getByRole('button', { name: 'Онтология' }).click();
 await page.waitForSelector('.topbar', { timeout: 60000 });
 const prog = await page.locator('.progress-chip').innerText();
 ok('чистый браузер: оценка восстановлена из work (прогресс 1 / N)', /^1 \//.test(prog.trim()), prog);
@@ -157,7 +157,7 @@ ok('чистый браузер: оценка восстановлена из wo
 // 9. v0.2 — профиль в старом формате (languages — объект) открывается
 await page.locator('button.back').click();
 await page.waitForSelector('.vver');
-await page.locator('.vver').nth(1).getByRole('button', { name: 'Открыть' }).click();
+await page.locator('.vver').nth(1).getByRole('button', { name: 'Онтология' }).click();
 await page.waitForSelector('.topbar', { timeout: 60000 });
 ok('v0.2 с профилем старого формата открывается', /261116-TimsoOnt-KZ-v0\.2$/.test((await page.locator('.chip.vchip span').innerText()).trim()));
 // старая версия v0.1 без оценок: перенос с более новой не предлагается
@@ -179,7 +179,7 @@ await page.evaluate(async () => {
 });
 await page.locator('button.back').click();
 await page.waitForSelector('.vver');
-await page.locator('.vver.latest').getByRole('button', { name: 'Открыть' }).click();
+await page.locator('.vver.latest').getByRole('button', { name: 'Онтология' }).click();
 await page.waitForSelector('.topbar', { timeout: 60000 });
 const carry = await page.locator('.rv-carry').innerText().catch(() => '');
 ok('новая версия: предложен перенос оценок эксперта с предыдущей версии хранилища', /Другой Э\./.test(carry) && /\b1\b/.test(carry), carry);
@@ -294,7 +294,7 @@ try {
   await p2.locator('.vault input[type=file]').setInputFiles(VAULT_SRC);
   await p2.waitForSelector('.vver', { timeout: 20000 });
   ok('только чтение: версии прочитаны из выбранной папки', /261116-TimsoOnt-KZ-v0\.2\.1/.test(await p2.locator('.vault').innerText()) && /только чтение/.test(await p2.locator('.vault').innerText()));
-  await p2.locator('.vver.latest').getByRole('button', { name: 'Открыть' }).click();
+  await p2.locator('.vver.latest').getByRole('button', { name: 'Онтология' }).click();
   await p2.waitForSelector('.topbar', { timeout: 30000 });
   ok('только чтение: онтология открыта', /TIMSO/.test(await p2.locator('.chip.vchip').innerText()));
 } catch (e) { ok('только чтение: выбор папки через webkitdirectory', false, String(e)); }

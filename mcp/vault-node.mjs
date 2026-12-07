@@ -3,15 +3,15 @@
  * Тот же формат, что у приложения (ТЗ 3.2, 9.1). Сервер пишет только предложения (work\proposals\)
  * и извлечённый текст документов (…\Источник\<файл>.txt).
  */
-import { readFile, writeFile, readdir, stat, mkdir, rename } from 'node:fs/promises';
+import { readFile, writeFile, readdir, stat, mkdir, rename, unlink } from 'node:fs/promises';
 import { join, resolve, relative, isAbsolute, extname, basename, dirname } from 'node:path';
 import { corpusFromFiles } from '../src/corpus/glossary.js';
 import { normalizeState } from '../src/term/state.js';
 import { effectiveCorpus, buildIndex } from '../src/term/build.js';
 import { findProblems } from '../src/term/problems.js';
-import { docxToParagraphs } from '../src/term/extract.js';
+import { docxToParagraphs, decodeText, mdToLines } from '../src/term/extract.js';
 import { textIndex } from '../src/term/usage.js';
-import { parseRunFile, signature, checkItem } from '../src/term/proposals.js';
+import { parseRunFile, signature, checkItem, pendingDocsOf } from '../src/term/proposals.js';
 import { sourceText } from '../src/term/verify.js';
 
 export const SOURCE_DIR = 'Источник';
@@ -60,10 +60,12 @@ export async function listCorpora(root) {
   return out;
 }
 
+export const EMPTY_HINT = 'Скорее всего, в настройках расширения выбрана не та папка. Claude Desktop → Настройки → Extensions → OntoLens → Configure: «Папка хранилища OntoLens» — корневая папка, в которой лежат папки OntoLensF_<направление> (например D:\\Prog\\OntoLens_Files). Сохраните и перезапустите Claude Desktop.';
+
 /** «OntoLensF_TIMSO/261116-…-v0.2.1», имя версии или имя направления (тогда — последняя версия). */
 export async function resolveCorpus(root, ref) {
   const all = await listCorpora(root);
-  if (!all.length) throw new Error(`В хранилище ${root} нет версий с корпусом: ожидается OntoLensF_<направление>\\<версия>\\corpus\\*.csv.`);
+  if (!all.length) throw new Error(`В хранилище ${root} нет версий с корпусом: ожидается OntoLensF_<направление>\\<версия>\\corpus\\*.csv. ${EMPTY_HINT}`);
   const r = normPath(ref).replace(/\/+$/, '');
   const hit = all.find((x) => x.ref === r) || all.find((x) => x.version === r) || all.find((x) => x.direction === r && x.latest)
     || all.find((x) => x.direction === DIR_PREFIX + r && x.latest);
@@ -125,6 +127,7 @@ export async function refreshRuns(L) {
   }
   L.decided = decided;
   L.pendingSig = pending;
+  L.pendingDocs = pendingDocsOf(runs, L.state);
 }
 
 /** Файлы-источники: Источник\ версии и Источник\ направления. Пути — относительно папки версии. */
@@ -151,10 +154,20 @@ export async function documentLines(root, L, docId) {
   if (L.texts.has(docId)) return L.texts.get(docId);
   const file = docFile(L, docId);
   if (!file) return null;
+  const lines = await fileLines(root, L, file);
+  L.texts.set(docId, lines);
+  return lines;
+}
+
+/** Строки файла-источника по пути относительно папки версии; DOCX и PDF — через кэш <файл>.txt. */
+export async function fileLines(root, L, file) {
+  const key = 'file:' + file;
+  if (L.texts.has(key)) return L.texts.get(key);
   const abs = inside(root, join(L.c.dir, file));
   const ext = extname(abs).toLowerCase();
   let lines;
-  if (ext === '.txt' || ext === '.md') lines = (await readFile(abs, 'utf8')).split(/\r?\n/);
+  if (ext === '.md') lines = mdToLines(decodeText(await readFile(abs)));
+  else if (ext === '.txt') lines = decodeText(await readFile(abs)).split(/\r?\n/);
   else {
     const cachePath = abs + '.txt';
     const cached = await readText(cachePath);
@@ -167,7 +180,7 @@ export async function documentLines(root, L, docId) {
     }
   }
   lines = lines.filter((x) => x.trim());
-  L.texts.set(docId, lines);
+  L.texts.set(key, lines);
   return lines;
 }
 
@@ -176,7 +189,8 @@ export async function extractLines(abs) {
   const bytes = await readFile(abs);
   if (ext === '.docx') return docxToParagraphs(new Uint8Array(bytes));
   if (ext === '.pdf') return pdfLines(bytes);
-  if (ext === '.txt' || ext === '.md') return bytes.toString('utf8').split(/\r?\n/);
+  if (ext === '.md') return mdToLines(decodeText(bytes));
+  if (ext === '.txt') return decodeText(bytes).split(/\r?\n/);
   throw new Error(`Формат ${ext} не поддерживается: нужен DOCX, PDF с текстовым слоем или TXT`);
 }
 
@@ -217,7 +231,13 @@ export async function docTextMap(root, L) {
 export async function writeAtomic(path, text) {
   const tmp = path + '.tmp-' + process.pid;
   await writeFile(tmp, text, 'utf8');
-  await rename(tmp, path);
+  // Windows: файл может быть на мгновение занят (приложение OntoLens, антивирус, индексатор) — повтор
+  for (let k = 0; ; k++) {
+    try { await rename(tmp, path); return; } catch (e) {
+      if (k >= 5 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) { await unlink(tmp).catch(() => {}); throw e; }
+      await new Promise((r) => setTimeout(r, 60 * (k + 1)));
+    }
+  }
 }
 
 /** Файл запуска: work\proposals\<id>.json. */

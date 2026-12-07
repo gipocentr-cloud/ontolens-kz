@@ -45,7 +45,7 @@ export function glossaryMarkdown(idx, st, meta = {}) {
   const rows = rowsOf(idx, st);
   const L = [];
   L.push(`# Сводный глоссарий${meta.name ? ': ' + meta.name : ''}`, '');
-  L.push(`Дата: ${meta.date || new Date().toISOString().slice(0, 10)}. Схема доменов: версия ${st.scheme.version}, ${SCHEME_STATUS[st.scheme.status] || st.scheme.status}.`);
+  L.push(`Дата: ${meta.date || localDate()}. Схема доменов: версия ${st.scheme.version}, ${SCHEME_STATUS[st.scheme.status] || st.scheme.status}.`);
   L.push(`Понятий с принятым решением: ${rows.length} из ${idx.list.length}. Казахские дескрипторы без подтверждения эксперта помечены «[не подтверждён]».`, '');
   const byDom = new Map();
   for (const r of rows) (byDom.get(r.domain) || byDom.set(r.domain, []).get(r.domain)).push(r);
@@ -84,7 +84,7 @@ export function glossaryCsvRows(idx, st) {
 
 export function reportMarkdown(corpus, idx, st, probs, vol, steps, meta = {}) {
   const L = [];
-  L.push(`# Отчёт о корпусе${meta.name ? ': ' + meta.name : ''}`, '', `Дата: ${meta.date || new Date().toISOString().slice(0, 10)}.${meta.version ? ' Версия: ' + meta.version + '.' : ''}`, '');
+  L.push(`# Отчёт о корпусе${meta.name ? ': ' + meta.name : ''}`, '', `Дата: ${meta.date || localDate()}.${meta.version ? ' Версия: ' + meta.version + '.' : ''}`, '');
   L.push('## Объём', '', '| Показатель | Значение |', '|---|---|');
   L.push(`| Документов | ${vol.documents} |`, `| Определений | ${vol.definitions} |`, `| Понятий | ${vol.concepts} |`,
     `| Понятий с двумя и более определениями | ${vol.multiDef} |`, `| Понятий с двумя и более терминами | ${vol.multiTerm} |`, `| Знаков в определениях | ${vol.chars} |`, '');
@@ -155,4 +155,9 @@ export function journalCsvRows(journal) {
   const out = [['ts', 'who', 'action', 'object', 'label', 'basis', 'path', 'was', 'now', 'revert_of']];
   for (const r of journal) for (const c of r.changes) out.push([r.ts, r.who, ACTION_RU[r.action] || r.action, r.obj, r.label, r.basis, c.path.join('/'), JSON.stringify(c.was ?? null), JSON.stringify(c.now ?? null), r.revertOf || '']);
   return out;
+}
+
+/** Дата по местному времени (ГГГГ-ММ-ДД): toISOString даёт UTC и после полуночи по Алматы показывает вчерашний день. */
+export function localDate(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

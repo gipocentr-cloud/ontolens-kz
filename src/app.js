@@ -24,7 +24,7 @@ import { corpusProfile } from './corpus/glossary.js';
 import {
   fsSupported, scanVault, versionFiles, readReviewFiles, writeText, makeFileWorkStore, kvGet, kvSet, permission,
   readTermWork, writeTermWork, readProposalFiles, copyVersion, nextVersionName, listSourceFiles, readSourceLines, writeSourceFile,
-  treeFromFileList, readText, WORK_DIR, DIRECTION_PREFIX,
+  treeFromFileList, readText, WORK_DIR, DIRECTION_PREFIX, createTermWork, safeName,
 } from './core/vault.js';
 
 const VERSION = '3.2.2 · 261207';
@@ -478,10 +478,11 @@ function topbar() {
       h('button', { role: 'tab', 'aria-selected': String(S.view === 'terms'),
         'data-tip': S.tw ? 'Граф понятий корпуса: иерархия, окрестность, карточка' : T('tips').tabTerms,
         onclick: () => { S.view = 'terms'; render(); } }, S.tw ? 'Граф' : T('tabTerms')),
-      srvExpert() ? null : h('button', { role: 'tab', 'aria-selected': String(S.view === 'diag'),
+      // в терминологической работе вкладки просмотрщика онтологий (диагностика модели, замечания экспертов) не нужны
+      srvExpert() || S.tw ? null : h('button', { role: 'tab', 'aria-selected': String(S.view === 'diag'),
         'data-tip': T('tips').tabDiag,
         onclick: () => { S.view = 'diag'; render(); } }, T('tabDiag')),
-      h('button', { role: 'tab', 'aria-selected': String(S.view === 'reviews'),
+      S.tw ? null : h('button', { role: 'tab', 'aria-selected': String(S.view === 'reviews'),
         'data-tip': T('tips').tabReview,
         onclick: () => { S.view = 'reviews'; render(); } }, T('tabReview')),
     ),
@@ -490,7 +491,7 @@ function topbar() {
       h('label.sr', { for: 'ol-search' }, T('search')),
       searchInput,
       h('span.hint', 'ru · kk · en')),
-    errCount && !srvExpert() ? h('button.chip.warn', {
+    errCount && !srvExpert() && !S.tw ? h('button.chip.warn', {
       'data-tip': T('tips').errors + ' — ' + errors.map((c) => pickLang(c.title, S.lang) + ': ' + c.count).join('; '),
       'data-tip-title': `${errors.length} ${S.lang === 'ru' ? plural(errors.length, ['категория', 'категории', 'категорий']) : 'cat.'}`,
       onclick: () => {
@@ -504,19 +505,19 @@ function topbar() {
       onclick: () => { S.lang = l; render(); },
     }, l.toUpperCase()))),
     h('div.who',
-      cxView() ? null : (() => {
+      cxView() || S.tw ? null : (() => {
         const pr = reviewProgress();
         return h('button.progress-chip', {
           'data-tip': T('tips').progress, onclick: goNextUnreviewed,
         }, `${pr.done} / ${pr.total}`);
       })(),
       S.srv ? h('span.whoami', { 'data-tip': S.srv.email }, S.srv.name, h('small', ' · ' + T(S.srv.role === 'editor' ? 'roleEditor' : 'roleExpert'))) : null,
-      srvExpert() ? null : h('div.seg', { 'data-tip': T('tips').role },
+      srvExpert() || S.tw ? null : h('div.seg', { 'data-tip': T('tips').role },
         h('button', { 'aria-pressed': String(S.role === 'expert'), onclick: () => { S.role = 'expert'; render(); } }, T('roleExpert')),
         h('button', { 'aria-pressed': String(S.role === 'author'), onclick: () => { S.role = 'author'; render(); } }, T('roleAuthor'))),
-      (S.srv && !S.srv.preview) ? null : h('button.btn.addfiles', { onclick: () => fileInput.click(), 'data-tip': T('tips').addFiles,
+      (S.srv && !S.srv.preview) || S.tw ? null : h('button.btn.addfiles', { onclick: () => fileInput.click(), 'data-tip': T('tips').addFiles,
         style: { background: '#26282D', borderColor: '#3A3D44', color: '#CFCBC2' } }, T('addFiles')),
-      (S.srv && !S.srv.preview) ? null : h('button.iconbtn.addfiles-icon', { onclick: () => fileInput.click(),
+      (S.srv && !S.srv.preview) || S.tw ? null : h('button.iconbtn.addfiles-icon', { onclick: () => fileInput.click(),
         'data-tip': T('tips').addFiles, 'aria-label': T('addFiles') }, '+'),
       h('button.iconbtn', { onclick: showHelp, 'data-tip': T('tips').help,
         'aria-label': T('help') }, '?'),
@@ -2229,6 +2230,43 @@ async function vaultFromFileList(list) {
   await rescanVault();
 }
 
+/** «Новая терминологическая работа»: направление, название, документы → папки в хранилище → открыть терминологию. */
+function newTermWorkDialog() {
+  const dirs = (S.vault.scan ? S.vault.scan.directions : []).map((d) => d.label);
+  const fDir = h('input', { type: 'text', list: 'vnew-dirs', placeholder: 'латиницей, например: SEISMIC', 'aria-label': 'Направление' });
+  const fTitle = h('input', { type: 'text', placeholder: 'например: Seismic-terms', 'aria-label': 'Название работы' });
+  const fFiles = h('input', { type: 'file', multiple: true, accept: '.md,.txt,.docx,.pdf', 'aria-label': 'Документы' });
+  const preview = h('p.sub');
+  const err = h('div.errbox', { hidden: true });
+  const upd = () => {
+    const dn = safeName(fDir.value), tn = safeName(fTitle.value) || dn;
+    preview.textContent = dn ? `Будет создано: ${S.vault.root.name}\\${fDir.value.startsWith(DIRECTION_PREFIX) ? dn : DIRECTION_PREFIX + dn}\\${dateSlug()}-${tn}-v0.1; документы — в ${DIRECTION_PREFIX + dn}\\Источник.` : '';
+  };
+  fDir.oninput = upd; fTitle.oninput = upd;
+  const go = async () => {
+    err.hidden = true;
+    const files = [...(fFiles.files || [])];
+    try {
+      if (!safeName(fDir.value)) throw new Error('Укажите направление.');
+      const r = await createTermWork(S.vault.root, { direction: fDir.value, title: fTitle.value, files, today: dateSlug() });
+      close();
+      await rescanVault();
+      const d = S.vault.scan.directions.find((x) => x.name === r.dirName);
+      const v = d && d.versions.find((x) => x.name === r.verName);
+      toast(`Создано: ${r.dirName}\\${r.verName}. В «Источнике» документов: ${r.sources.length}${r.skipped.length ? `; уже были и не перезаписаны: ${r.skipped.join(', ')}` : ''}.`);
+      if (d && v) await openVaultVersion(d, v, 'corpus');
+    } catch (e) { err.textContent = String(e && e.message || e); err.hidden = false; }
+  };
+  const close = modal('Новая терминологическая работа', [
+    h('p', 'Работа по набору документов одной темы: документы → термины → домены → проверка → решения → итоговый глоссарий.'),
+    h('label.tw-f', h('span', 'Направление — тема набора'), fDir, h('datalist#vnew-dirs', ...dirs.map((x) => h('option', { value: x })))),
+    h('label.tw-f', h('span', 'Название работы (необязательно)'), fTitle),
+    h('label.tw-f', h('span', 'Документы: MD, DOCX, PDF с текстовым слоем, TXT. Можно добавить позже, положив файлы в папку «Источник» направления.'), fFiles),
+    preview, err,
+  ], [h('button.btn', { onclick: () => close() }, 'Отмена'), h('button.btn.primary#vnew-go', { onclick: go }, 'Создать и открыть')]);
+  fDir.focus();
+}
+
 async function rescanVault() {
   S.vault.busy = true; render();
   try { S.vault.scan = await scanVault(S.vault.root); S.vault.error = null; }
@@ -2399,6 +2437,7 @@ function vaultPanel() {
     V.root ? h('span.vroot', { 'data-tip': V.readOnly ? 'Папка открыта только для чтения: оценки и выгрузки не записываются в неё' : 'Работа (оценки, формализации, выгрузки) сохраняется в папку work открытой версии' },
       h('code.mono', V.root.name), V.perm === 'granted' ? (V.readOnly ? ' · только чтение' : ' · доступ есть') : '') : null,
     h('div.spacer'),
+    V.root && V.perm === 'granted' && !V.readOnly ? h('button.btn.primary#vnew', { onclick: newTermWorkDialog, 'data-tip': 'Начать терминологическую работу по набору документов (MD, DOCX, PDF, TXT): создаёт направление и версию, кладёт документы в «Источник»' }, 'Новая терминологическая работа') : null,
     V.root && V.perm === 'granted' ? h('button.btn', { onclick: rescanVault, 'data-tip': 'Перечитать папку: новые направления и версии' }, 'Обновить') : null,
     supported ? h('button.btn' + (V.root ? '' : '.primary'), { onclick: connectVault, 'data-tip': 'Выбрать папку хранилища, например D:\\Prog\\OntoLens_Files. Браузер запомнит её.' }, V.root ? 'Другая папка…' : 'Подключить хранилище')
       : h('button.btn' + (V.root ? '' : '.primary'), { onclick: () => dirInput.click(), 'data-tip': 'В этом браузере папку можно только читать. Для записи откройте OntoLens в Chrome или Edge.' }, V.root ? 'Другая папка…' : 'Выбрать папку хранилища'),
@@ -2420,7 +2459,7 @@ function vaultPanel() {
   const scan = V.scan;
   if (!scan) return box;
   if (!scan.directions.length) {
-    box.appendChild(h('p.vnote', `В папке «${scan.name}» нет направлений. Направление — подпапка ${DIRECTION_PREFIX}<НАЗВАНИЕ>, внутри неё — папки версий ГГММДД-Имя-vX.Y с файлами .ttl.`));
+    box.appendChild(h('p.vnote', `В папке «${scan.name}» пока нет направлений. Чтобы начать работу с набором документов, нажмите «Новая терминологическая работа».`));
     return box;
   }
   const last = V.last;
@@ -2436,8 +2475,9 @@ function vaultPanel() {
         h('div.vvname', h('span.mono', v.name), i === 0 ? h('span.pill', 'последняя') : null, isLast ? h('span.pill.vlast', 'открывали последней') : null),
         h('div.vmeta', meta || `${v.ttl.length} файл(ов) .ttl`),
         h('div.vbtns',
-          v.ttl.length ? h('button.btn' + (i === 0 ? '.primary' : ''), { onclick: () => openVaultVersion(d, v, 'onto'), 'data-tip': `Открыть онтологию: ${v.ttl.join(', ')}${v.profile ? ' + profile.json' : ''}` }, 'Открыть') : null,
-          v.corpusCsv.length ? h('button.btn', { onclick: () => openVaultVersion(d, v, 'corpus'), 'data-tip': `Терминологическая работа по глоссарию: ${v.corpusCsv.join(', ')} — домены, проблемы, решения, коллизии` }, 'Терминология') : null,
+          // у версии с корпусом главная работа — терминология; онтология (иерархия классов) — второстепенная
+          v.corpusCsv.length ? h('button.btn' + (i === 0 ? '.primary' : ''), { onclick: () => openVaultVersion(d, v, 'corpus'), 'data-tip': `Терминологическая работа: документы, термины, домены, проверка, решения, итог (${v.corpusCsv.join(', ')})` }, 'Терминология') : null,
+          v.ttl.length ? h('button.btn' + (i === 0 && !v.corpusCsv.length ? '.primary' : ''), { onclick: () => openVaultVersion(d, v, 'onto'), 'data-tip': `Онтология: иерархия классов и граф (${v.ttl.join(', ')}${v.profile ? ' + profile.json' : ''})` }, v.corpusCsv.length ? 'Онтология' : 'Открыть') : null,
           v.metricsMd ? h('button.btn', { onclick: () => showVersionReport(v), 'data-tip': 'Отчёт о сборке пакета (METRICS.md)' }, 'Отчёт') : null)));
     });
     box.appendChild(sec);
@@ -2494,6 +2534,7 @@ const termDeps = { h, S, render: () => render(), toast: (...a) => toast(...a), d
     return (g[0] || S.files[0] || 'корпус').replace(/\.(csv|tsv|xlsx|ttl)$/i, '') + (g.length > 1 ? ` и ещё ${g.length - 1}` : '');
   },
   versionName: () => (S.vault.current ? S.vault.current.ver.name : ''),
+  corpusRef: () => (S.vault.current ? `${S.vault.current.dir.name}/${S.vault.current.ver.name}` : ''),
   inVault: () => !!(S.vault.current && !S.vault.readOnly),
   readProposalFiles: () => (S.vault.current ? readProposalFiles(S.vault.current.ver) : Promise.resolve([])),
   listSourceFiles: () => (S.vault.current ? listSourceFiles(S.vault.current.dir, S.vault.current.ver) : Promise.resolve([])),

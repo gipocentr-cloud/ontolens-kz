@@ -53,7 +53,7 @@ export function checkItem(it, ctx) {
   if (prev) err.push(prev === 'rejected' ? 'Такое же предложение уже отклонено.' : 'Такое же предложение уже принято.');
   const concept = (ref, label = 'понятие') => {
     const c = findConcept(idx, ref);
-    if (!c) err.push(`Нет ${label} «${ref || '—'}» в корпусе (или термин неоднозначен).`);
+    if (!c) err.push(`Нет ${label === 'понятие' ? 'понятия' : label} «${ref || '—'}» в корпусе (или термин неоднозначен).`);
     return c;
   };
   switch (it.kind) {
@@ -71,7 +71,11 @@ export function checkItem(it, ctx) {
     }
     case 'definition': {
       const doc = findDoc(idx, it.doc);
-      if (!doc) err.push(`Нет документа «${it.doc || '—'}» в корпусе.`);
+      // документ, предложенный в запуске и ещё не принятый: сервер проверяет по его файлу, приложение просит сначала принять документ
+      const pend = !doc && ctx.pendingDocs ? ctx.pendingDocs.get(foldText(it.doc || '')) : null;
+      if (!doc && !pend) err.push(`Нет документа «${it.doc || '—'}» в корпусе.`);
+      if (pend && !ctx.allowPendingDocs) err.push(`Сначала примите документ «${pend.code}» (предложен в запуске ${pend.run}).`);
+      if (pend && ctx.docText && ctx.docText.get('pending:' + foldText(pend.code)) && (it.def_ru || '').trim() && !ctx.docText.get('pending:' + foldText(pend.code)).includes(normQuote(it.def_ru.trim()))) err.push(`Текста определения нет в тексте документа ${pend.code}.`);
       const term = (it.term_ru || '').trim(), def = (it.def_ru || '').trim();
       if (!term) err.push('Пустой термин.');
       if (!def) err.push('Пустое определение.');
@@ -141,8 +145,11 @@ export function checkItem(it, ctx) {
         if (owners.length) err.push(`«${ru}» — термин другого понятия.`);
         const marks = it.others || {};
         const byText = Object.fromEntries(Object.entries(marks).map(([k, v]) => [termKey(k), v]));
-        const miss = c.terms.filter((t) => t.key !== termKey(ru) && !byText[t.key]);
+        const sk = it.descriptor.short ? termKey(it.descriptor.short) : '';
+        const miss = c.terms.filter((t) => t.key !== termKey(ru) && t.key !== sk && !byText[t.key]);
         if (miss.length) err.push(`Предложение не покрывает термины: ${miss.map((t) => '«' + t.text + '»').join(', ')}.`);
+        const alien = Object.keys(marks).filter((x) => !c.terms.some((t) => t.key === termKey(x)));
+        if (alien.length) err.push(`Не термины этого понятия: ${alien.map((x) => '«' + x + '»').join(', ')}. Сначала предложите объединение понятий.`);
         if (c.decision && c.decision.status === 'accepted') err.push('По понятию уже принято решение — модель его не меняет.');
       }
       break;
@@ -163,6 +170,8 @@ export function applyEdits(it, ctx) {
       const id = 'D_' + idPart(it.code, 40);
       edits.push({ path: ['added', 'docs', id], now: { id, code: it.code, title: it.title || it.code, kind: it.kind_doc || dr.kind, status: normStatus(it.status),
         year: Number(it.year) || null, replaces: it.replaces || '', rank, rankFromDefault: !Number(it.rank), force: rank <= 5 ? 'обязательный' : 'добровольный', fromRun: ctx.runId, file: it.file || '' } });
+      // редактор принял реквизиты документа — это и есть подтверждение (шаг 1)
+      edits.push({ path: ['docs', id], now: { ...((ctx.st && ctx.st.docs[id]) || {}), confirmed: true } });
       break;
     }
     case 'docfile': {
@@ -267,4 +276,14 @@ export function sampleIds(ids, seed) {
   const a = ids.slice();
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a.slice(0, n);
+}
+
+/** Документы, предложенные в запусках и ещё не разобранные редактором: обозначение (свёрнутое) → {code, run, file}. */
+export function pendingDocsOf(runs, st) {
+  const m = new Map();
+  for (const r of runs) for (const it of r.items) {
+    if (it.kind !== 'document' || it.check_errors || (st.proposalStatus[r.run.id] || {})[it.id]) continue;
+    m.set(foldText(it.code || ''), { code: it.code, run: r.run.id, file: it.file || '' });
+  }
+  return m;
 }

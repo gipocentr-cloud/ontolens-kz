@@ -1,3 +1,4 @@
+import { decodeText, mdToLines } from '../term/extract.js';
 /**
  * Хранилище моделей на диске пользователя (папка вида D:\Prog\OntoLens_Files).
  *
@@ -245,8 +246,14 @@ export async function listSourceFiles(dir, ver) {
 export async function readSourceLines(dir, ver, file, docxToParagraphs) {
   const f = (await listSourceFiles(dir, ver)).find((x) => x.file === file);
   if (!f) throw new Error(`файл ${file} не найден в «${SOURCE_DIR}»`);
-  if (/\.(txt|md)$/i.test(f.name)) return (await readText(f.dirHandle, f.name) || '').split(/\r?\n/).filter((x) => x.trim());
-  const cached = await readText(f.dirHandle, f.name + '.txt');
+  if (/\.(txt|md)$/i.test(f.name)) {
+    // старые тексты бывают в Windows-1251
+    const fh = await f.dirHandle.getFileHandle(f.name);
+    const text = decodeText(new Uint8Array(await (await fh.getFile()).arrayBuffer()));
+    return (/\.md$/i.test(f.name) ? mdToLines(text) : text.split(/\r?\n/)).filter((x) => x.trim());
+  }
+  const src = await readFileInfo(f.dirHandle, f.name), ci = await readFileInfo(f.dirHandle, f.name + '.txt');
+  const cached = ci && src && ci.modified >= src.modified ? await readText(f.dirHandle, f.name + '.txt') : null;
   if (cached != null) return cached.split(/\r?\n/).filter((x) => x.trim());
   if (/\.docx$/i.test(f.name)) {
     const fh = await f.dirHandle.getFileHandle(f.name);
@@ -255,6 +262,45 @@ export async function readSourceLines(dir, ver, file, docxToParagraphs) {
     return lines;
   }
   throw new Error('текст PDF извлекает MCP-сервер OntoLens (add_document); в браузере — только DOCX');
+}
+
+// ------------------------------------------------------------------ новая терминологическая работа
+export const DOCS_CSV_HEADER = 'doc_code;title;kind;status;year;replaces;rank\n';
+
+/** Имя для папки: без запрещённых в Windows знаков, пробелы → «-». */
+export function safeName(s) {
+  return String(s || '').trim().replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, '-').replace(/^[.-]+|[.-]+$/g, '');
+}
+
+/**
+ * Новая терминологическая работа: OntoLensF_<направление>\<ГГММДД-название-v0.1>\corpus\documents.csv (пустой реестр)
+ * и файлы документов в OntoLensF_<направление>\Источник\ (общая папка для всех версий направления).
+ * Уже лежащий в «Источнике» файл с тем же именем не перезаписывается.
+ */
+export async function createTermWork(root, { direction, title, files = [], today }) {
+  const dname = safeName(direction);
+  const tname = safeName(title) || dname;
+  if (!dname) throw new Error('Укажите название направления.');
+  const dirName = direction.startsWith(DIRECTION_PREFIX) ? safeName(direction) : DIRECTION_PREFIX + dname;
+  const verName = `${today}-${tname}-v0.1`;
+  const dirH = await root.getDirectoryHandle(dirName, { create: true });
+  // существование — по списку содержимого: getDirectoryHandle без create на части систем ошибается для не-ASCII имён
+  const names = async (h) => new Set((await list(h)).map((e) => e.name.normalize('NFC')));
+  if ((await names(dirH)).has(verName.normalize('NFC'))) throw new Error(`Папка «${dirName}\\${verName}» уже есть.`);
+  const verH = await dirH.getDirectoryHandle(verName, { create: true });
+  await writeText(verH, 'corpus/documents.csv', DOCS_CSV_HEADER);
+  const src = await dirH.getDirectoryHandle(SOURCE_DIR, { create: true });
+  const copied = [], skipped = [];
+  const have = await names(src);
+  for (const f of files) {
+    if (have.has(f.name.normalize('NFC'))) { skipped.push(f.name); continue; }
+    const w = await (await src.getFileHandle(f.name, { create: true })).createWritable();
+    await w.write(await f.arrayBuffer());
+    await w.close();
+    copied.push(f.name);
+  }
+  const existing = (await list(src)).filter((e) => e.kind === 'file' && /\.(docx|pdf|txt|md)$/i.test(e.name) && !/\.(docx|pdf)\.txt$/i.test(e.name)).map((e) => e.name);
+  return { dirName, verName, copied, skipped, sources: existing };
 }
 
 /** Положить файл в «Источник» версии. */
