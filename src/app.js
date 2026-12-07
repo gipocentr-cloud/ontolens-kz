@@ -27,7 +27,7 @@ import {
   treeFromFileList, readText, WORK_DIR, DIRECTION_PREFIX,
 } from './core/vault.js';
 
-const VERSION = '3.2.1 · 261203';
+const VERSION = '3.2.2 · 261207';
 
 // --------------------------------------------------------------------------
 //  Мини-DOM

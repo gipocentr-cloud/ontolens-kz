@@ -1,5 +1,6 @@
 /**
- * Терминологическая работа (ТЗ 3.2 ред. 2 с изменениями № 1, 2): путь из шести шагов, «Сводка»,
+ * Терминологическая работа (ТЗ 3.2 ред. 2 с изменениями № 1, 2; 3.2.2 — машинная сверка цитат вместо ручной выборки):
+ * путь из шести шагов, «Сводка»,
  * «Документы», «Реестр» с карточкой понятия, «Домены», «Предложения», «Проверка», «Итог».
  *
  * Модуль не знает о DOM-утилитах приложения: их передаёт app.js (makeTermUI(deps)).
@@ -7,7 +8,8 @@
  * вне хранилища, в браузере.
  */
 import { emptyState, normalizeState, change, revert, historyOf, ACTION_RU } from '../term/state.js';
-import { effectiveCorpus, buildIndex, volume, needsDecision, findConcept } from '../term/build.js';
+import { effectiveCorpus, buildIndex, volume, needsDecision, findConcept, findDoc } from '../term/build.js';
+import { sourceIndex, verifyDefinition, VERIFY_RU } from '../term/verify.js';
 import { findProblems, worstOf, PROBLEM_TITLES, SEVERITY, GROUP_RU } from '../term/problems.js';
 import { draftDecision, validateDecision, acceptEdits, ascriptorsOf, DECISION_STATUS, TERM_MARK, KK_STATUS } from '../term/decisions.js';
 import { parseRunFile, checkItem, applyEdits, signature, sampleIds, schemeReplaceEdits, KIND_RU, CONF_RU } from '../term/proposals.js';
@@ -104,7 +106,9 @@ export function makeTermUI(d) {
       if (s) decided.set(signature(it), s.status);
     }
     const schemeCodes = new Set(st.scheme.items.map((x) => x.code));
-    t.docText = new Map([...(t.texts || new Map())].map(([k, v]) => [k, v.join(' ')]));
+    t.normCache = t.normCache || new WeakMap();
+    t.docSrc = new Map([...(t.texts || new Map())].map(([k, v]) => { if (!t.normCache.has(v)) t.normCache.set(v, sourceIndex(v)); return [k, t.normCache.get(v)]; }));
+    t.docText = new Map([...t.docSrc].map(([k, v]) => [k, v.text]));
     t.sourceSet = t.sources && t.sources.length ? new Set(t.sources.map((x) => x.file)) : null;
     const fsig = JSON.stringify([...t.base.documents, ...Object.values(st.added.docs || {})].map((x) => docFileOf(st, x.id)));
     if (!first && t.fileSig && fsig !== t.fileSig) { t.fileSig = fsig; loadTexts().then(() => { recompute(); render(); }); }
@@ -120,6 +124,12 @@ export function makeTermUI(d) {
         decided.delete(sig);
         it._errors = checkItem(it, { idx: t.idx, st, decided, schemeCodes, runId: r.run.id, docText: t.docText, sourceFiles: t.sourceSet });
         if (own) decided.set(sig, own);
+        // 3.2.2: машинная сверка цитаты с текстом пункта вместо ручной выборки
+        if (it.kind === 'definition' && !it._errors.length) {
+          const doc = findDoc(t.idx, it.doc);
+          it._verify = verifyDefinition(it, doc ? t.docSrc.get(doc.id) : null);
+          it._auto = it._verify.ok && it.confidence !== 'low';
+        } else { it._verify = null; it._auto = false; }
         if (!it._errors.length) { t.pending++; if (it.kind === 'definition') t.pendingDefs++; }
         const c = it.concept ? findConcept(t.idx, it.concept) : null;
         if (c) (t.byConceptProps.get(c.id) || t.byConceptProps.set(c.id, []).get(c.id)).push({ run: r, it });
@@ -187,7 +197,7 @@ export function makeTermUI(d) {
     const crit = P.stats.critical + (S.cx && S.cx.res ? S.cx.res.stats.critical || 0 : 0);
     return [
       { n: 1, key: 'docs', title: 'Документы', view: 'tdoc', text: `${conf} из ${docs.length}`, done: conf === docs.length && docs.length > 0, next: 'подтвердить документы' },
-      { n: 2, key: 'terms', title: 'Термины', view: 'tprop', text: t.pendingDefs ? `${t.corpus.definitions.length}, ждут ${t.pendingDefs}` : `${t.corpus.definitions.length} определений`, done: !t.pendingDefs && !samplesBad, next: 'принять извлечённые определения' },
+      { n: 2, key: 'terms', title: 'Термины', view: 'tprop', text: t.pendingDefs ? `${t.corpus.definitions.length}, ждут ${t.pendingDefs}` : `${t.corpus.definitions.length} определений`, done: !t.pendingDefs && !samplesBad, next: 'подтвердить цитаты определений (сверенные машиной — одной кнопкой)' },
       { n: 3, key: 'domains', title: 'Домены', view: 'tdom', text: `${assigned} из ${idx.list.length}`, done: idx.list.length > 0 && (idx.list.length - assigned) / idx.list.length < 0.05, next: 'разложить понятия по доменам' },
       { n: 4, key: 'check', title: 'Проверка', view: 'tchk', text: crit ? `критических ${crit} · открыто ${P.stats.open}` : `критических нет · открыто ${P.stats.open}`, done: crit === 0, next: 'разобрать критические проблемы' },
       { n: 5, key: 'decide', title: 'Решения', view: 'treg', preset: 'need', text: `${acc} из ${need.length}`, done: need.length > 0 && acc === need.length, next: 'принять решения по понятиям' },
@@ -822,26 +832,33 @@ export function makeTermUI(d) {
     function proposalRow(run, it, compact) {
       const bad = it._errors.length;
       const done = it._status !== 'pending';
+      const isDef = it.kind === 'definition';
+      const st = isDef && done ? (T().ctx.state.proposalStatus[run.run.id] || {})[it.id] : null;
       return h('div.tw-prow', { class: (bad ? 'bad ' : '') + (done ? 'done' : '') },
         h('div.tw-psum', h('span.pill', KIND_RU[it.kind] || it.kind), ' ', ...itemSummary(it),
+          isDef && !done && it._verify ? (it._verify.ok
+            ? h('div.sub', it.confidence === 'low' ? '✓ Текст, термин и пункт совпали с документом, но модель не уверена в границах определения — взгляните.' : '✓ Сверено машиной: текст, термин и пункт совпали с документом.')
+            : h('div.tw-warnx', '⚠ ' + VERIFY_RU[it._verify.code] + (it._verify.code === 'clause' && it._verify.found ? ` (перед термином — п. ${it._verify.found})` : '') + '.')) : null,
+          isDef && it.note ? h('div.sub', 'Заметка модели: ' + it.note) : null,
           it.basis && (it.basis.quote || typeof it.basis === 'string') ? h('div.sub', 'Основание: ', typeof it.basis === 'string' ? it.basis : `«${it.basis.quote}»${it.basis.doc ? ' — ' + it.basis.doc + (it.basis.clause ? ', п. ' + it.basis.clause : '') : ''}`) : null,
           compact ? null : h('span.sub', ` · уверенность: ${CONF_RU[it.confidence] || it.confidence}`),
           bad ? h('ul.tw-errs', ...it._errors.map((x) => h('li', x))) : null,
-          done ? h('span.sub', it._status === 'accepted' ? ' · принято' : ` · отклонено${it._reason ? ': ' + it._reason : ''}`) : null),
+          done ? h('span.sub', it._status === 'accepted' ? (isDef ? (st && st.verified === 'machine' ? ' · цитата подтверждена машинной сверкой' : ' · цитата подтверждена') : ' · принято') : ` · отклонено${it._reason ? ': ' + it._reason : ''}`) : null),
         done || !canEdit() ? null : h('div.tw-acts',
-          h('button.btn', { disabled: bad ? true : null, 'data-tip': bad ? 'Не прошло проверку — сначала поправьте' : 'A', onclick: () => acceptOne(run, it) }, 'Принять'),
-          h('button.btn', { onclick: () => editOne(run, it) }, 'Править'),
-          h('button.btn', { 'data-tip': 'R', onclick: () => rejectOne(run, it) }, 'Отклонить')));
+          h('button.btn', { disabled: bad ? true : null, 'data-tip': bad ? 'Не прошло проверку — сначала поправьте' : isDef ? 'Текст совпадает с пунктом документа — перенести в корпус (A). Это не оценка определения.' : 'A', onclick: () => acceptOne(run, it) }, isDef ? 'Цитата верна' : 'Принять'),
+          h('button.btn', { onclick: () => editOne(run, it) }, isDef ? 'Исправить цитату' : 'Править'),
+          h('button.btn', { 'data-tip': isDef ? 'Не брать в корпус: это не определение или текст взят неверно (R)' : 'R', onclick: () => rejectOne(run, it) }, isDef ? 'Не брать' : 'Отклонить')));
     }
 
     function acceptOne(run, it, silent) {
       const t = T();
       const ctx = { idx: t.idx, st: t.ctx.state, runId: run.run.id };
-      if (it.kind === 'definition' && !sampleOk(run, it)) { toast('Сначала пройдите выборочную проверку определений этого документа или примите их по одному после неё.', null, null, true); return null; }
       const edits = applyEdits(it, ctx);
       edits.push({ path: ['proposalStatus', run.run.id, it.id], now: { status: 'accepted', ts: new Date().toISOString(), by: who() } });
       const c = it.concept ? findConcept(t.idx, it.concept) : null;
-      const rec = act(edits, { action: 'proposal.accept', obj: c ? c.id : '', label: `принято: ${KIND_RU[it.kind] || it.kind}` }, silent ? false : `Принято: ${KIND_RU[it.kind] || it.kind}.${it.kind === 'decision' ? ' Решение — черновик; примите его в карточке понятия.' : ''}`);
+      const isDef = it.kind === 'definition';
+      const rec = act(edits, { action: 'proposal.accept', obj: c ? c.id : '', label: isDef ? `цитата подтверждена: «${it.term_ru}» (${it.doc}, п. ${it.clause || '—'})` : `принято: ${KIND_RU[it.kind] || it.kind}` },
+        silent ? false : isDef ? 'Цитата подтверждена, определение в корпусе.' : `Принято: ${KIND_RU[it.kind] || it.kind}.${it.kind === 'decision' ? ' Решение — черновик; примите его в карточке понятия.' : ''}`);
       return rec;
     }
     function rejectOne(run, it) {
@@ -899,11 +916,11 @@ export function makeTermUI(d) {
     function sampleKey(run, doc) { return run.run.id + '|' + foldText(doc); }
     function sampleOk(run, it) {
       const s = T().ctx.state.samples[sampleKey(run, it.doc)];
-      return !!(s && s.done);
+      return !!(s && s.done && !s.machine);
     }
     function sampleStatus(run, doc) {
       const s = T().ctx.state.samples[sampleKey(run, doc)];
-      if (!s) return 'none';
+      if (!s || s.machine) return 'none'; // протокол машинной сверки — не ручная выборка
       if (s.failed) return 'failed';
       return s.done ? 'ok' : 'progress';
     }
@@ -951,14 +968,26 @@ export function makeTermUI(d) {
         const [kind, sub] = k.split('|');
         let head, mass = null;
         if (kind === 'definition') {
+          // 3.2.2: сверенные машиной — свёрнуты и подтверждаются одной кнопкой; человеку — только то, что сверка не подтвердила
+          const auto = items.filter((it) => it._auto);
+          const look = items.filter((it) => !it._auto);
+          const noText = look.filter((it) => it._verify && it._verify.code === 'nosource');
           const ss = sampleStatus(run, sub);
-          head = `${KIND_RU[kind]}: ${sub} — ${items.length}`;
+          head = `Определения: ${sub} — ${items.length}`;
           const all = run.items.filter((it) => it.kind === 'definition' && foldText(it.doc) === foldText(sub));
           mass = h('div.tw-acts',
-            ss === 'ok' ? h('button.btn.primary', { disabled: canEdit() ? null : true, onclick: () => massAccept(run, items) }, `Принять все прошедшие проверку (${items.length})`) : null,
-            ss === 'failed' ? h('span.tw-warnx', 'В выборке найдена ошибка — массовое принятие по документу закрыто. Принимайте по одному.') : null,
-            ss !== 'ok' && ss !== 'failed' ? h('button.btn.primary', { onclick: () => { p.sample = sub; render(); } }, `Проверить выборку (${sampleIds(all.map((x) => x.id), run.run.id + sub).length})`) : null,
-            ss === 'failed' ? h('button.linkbtn', { onclick: () => { p.sample = sub; render(); } }, 'Открыть выборку') : null);
+            auto.length ? h('button.btn.primary', { disabled: canEdit() ? null : true, 'data-tip': 'Текст, термин и номер пункта совпали с документом. Подтверждается цитата, а не содержание.', onclick: () => confirmQuotes(run, auto) }, `Подтвердить сверенные цитаты (${auto.length})`) : null,
+            // текста документа нет — машине сверять нечем: остаётся ручная выборка (ТЗ 3.2 ред. 2)
+            noText.length && ss === 'ok' ? h('button.btn.primary', { disabled: canEdit() ? null : true, onclick: () => massAccept(run, noText) }, `Подтвердить по выборке (${noText.length})`) : null,
+            noText.length && ss === 'failed' ? h('span.tw-warnx', 'В выборке найдена ошибка — подтверждайте эти цитаты по одной.') : null,
+            noText.length && ss !== 'ok' ? h('button.btn', { onclick: () => { p.sample = sub; render(); } }, ss === 'failed' ? 'Открыть выборку' : `Нет текста документа — сверить выборку вручную (${sampleIds(all.map((x) => x.id), run.run.id + sub).length})`) : null);
+          const shownLook = p.showAll ? look : look.slice(0, 50);
+          blocks.push(h('section.tw-pgroup', h('div.tw-pghead', h('h3', head), mass),
+            h('p.sub', auto.length ? `Сверено машиной: ${auto.length}. Ваш взгляд нужен: ${look.length}.` : `Ваш взгляд нужен: ${look.length}.`),
+            ...shownLook.map((it) => proposalRow(run, it)),
+            look.length > shownLook.length ? h('button.linkbtn', { onclick: () => { p.showAll = true; render(); } }, `Показать все (${look.length})`) : null,
+            auto.length ? h('details.tw-auto', h('summary', `Сверены машиной — ${auto.length} (открыть, если хотите посмотреть)`), ...auto.slice(0, 200).map((it) => proposalRow(run, it, true))) : null));
+          continue;
         } else {
           head = `${KIND_RU[kind] || kind} · уверенность ${CONF_RU[sub] || sub} — ${items.length}`;
           mass = kind === 'decision' ? h('span.sub', 'Решения принимаются по одному: дескриптор меняет термины понятия.')
@@ -968,8 +997,13 @@ export function makeTermUI(d) {
         blocks.push(h('section.tw-pgroup', h('div.tw-pghead', h('h3', head), mass), ...shown.map((it) => proposalRow(run, it)),
           items.length > shown.length ? h('button.linkbtn', { onclick: () => { p.showAll = true; render(); } }, `Показать все (${items.length})`) : null));
       }
+      const autoAll = pend.filter((it) => it._auto);
+      const hasDefs = run.items.some((it) => it.kind === 'definition');
       return h('div',
         h('div.tw-head', h('div', h('h1', run.run.id), h('p.sub', [run.run.task, run.run.model, run.run.note].filter(Boolean).join(' · ') || 'без описания'))),
+        hasDefs ? h('p.tw-stage', 'Этот шаг — перенос определений из документов в корпус, не их оценка. Приложение само сверяет каждую цитату с текстом пункта; вам — только то, что сверка не подтвердила. Подсказки по смыслу и коллизии — на шагах «Домены» и «Проверка».') : null,
+        autoAll.length ? h('div.tw-acts.tw-autoall', h('button.btn.primary.big', { disabled: canEdit() ? null : true, onclick: () => confirmQuotes(run, autoAll, true) }, `Подтвердить все сверенные цитаты (${autoAll.length}) и перейти к доменам`),
+          h('span.sub', `Останется на ваш взгляд: ${pend.filter((it) => it.kind === 'definition' && !it._auto).length}.`)) : null,
         pend.length ? null : emptyNote('Всё разобрано', 'В этом запуске нет предложений, которые ждут решения.'),
         ...blocks,
         bad.length ? h('section.tw-pgroup.bad', h('div.tw-pghead', h('h3', `Не прошли проверку — ${bad.length}`), h('span.sub', 'Принять можно только после правки.')), ...bad.slice(0, p.showAll ? bad.length : 50).map((it) => proposalRow(run, it))) : null,
@@ -979,7 +1013,7 @@ export function makeTermUI(d) {
     function massAccept(run, items) {
       const t = T();
       const ctx = { idx: t.idx, st: t.ctx.state, runId: run.run.id };
-      const ok = items.filter((it) => !it._errors.length && it._status === 'pending' && it.kind !== 'decision' && (it.kind !== 'definition' || sampleOk(run, it)));
+      const ok = items.filter((it) => !it._errors.length && it._status === 'pending' && it.kind !== 'decision' && (it.kind !== 'definition' || it._auto || sampleOk(run, it)));
       if (!ok.length) return;
       const edits = [];
       const merges = ok.filter((it) => it.kind === 'merge' || it.kind === 'split' || it.kind === 'scheme');
@@ -990,6 +1024,35 @@ export function makeTermUI(d) {
         edits.push({ path: ['proposalStatus', run.run.id, it.id], now: { status: 'accepted', ts: new Date().toISOString(), by: who(), mass: true } });
       }
       act(edits, { action: 'proposal.accept', obj: '', label: `принято разом: ${ok.length} (${KIND_RU[ok[0].kind]})` }, `Принято: ${ok.length}.`);
+    }
+
+    /**
+     * 3.2.2: подтвердить цитаты, сверенные машиной. В журнал — одна запись с протоколом сверки:
+     * сколько сверено, сколько ушло на ручной разбор и почему (это и есть доля ошибок пилота).
+     */
+    function confirmQuotes(run, items, goNext) {
+      const t = T();
+      const ok = items.filter((it) => it._auto && !it._errors.length && it._status === 'pending');
+      if (!ok.length) return;
+      const ctx = { idx: t.idx, st: t.ctx.state, runId: run.run.id };
+      const ts = new Date().toISOString();
+      const edits = [];
+      const docs = new Set(ok.map((it) => it.doc));
+      for (const doc of docs) {
+        const all = run.items.filter((it) => it.kind === 'definition' && it._status === 'pending' && foldText(it.doc) === foldText(doc));
+        const why = {};
+        for (const it of all) if (!it._auto) { const k = it._errors.length ? 'invalid' : it._verify && !it._verify.ok ? it._verify.code : 'low'; why[k] = (why[k] || 0) + 1; }
+        edits.push({ path: ['samples', sampleKey(run, doc)], now: { machine: 'verify/1', ts, total: all.length, ok: all.filter((it) => it._auto).length, manual: all.length - all.filter((it) => it._auto).length, why, done: true, failed: false } });
+      }
+      for (const it of ok) {
+        edits.push(...applyEdits(it, ctx));
+        edits.push({ path: ['proposalStatus', run.run.id, it.id], now: { status: 'accepted', ts, by: who(), mass: true, verified: 'machine' } });
+      }
+      const left = run.items.filter((it) => it.kind === 'definition' && it._status === 'pending' && !it._auto).length;
+      act(edits, { action: 'proposal.accept', obj: '', label: `цитаты подтверждены машинной сверкой: ${ok.length} (${[...docs].join('; ')}); на ручной разбор: ${left}`,
+        basis: 'машинная сверка (3.2.2): текст определения дословно в документе, термин перед ним, номер пункта совпал, фраза не обрезана' },
+      `Подтверждено цитат: ${ok.length}. На ваш взгляд осталось: ${left}.`);
+      if (goNext) { S.view = 'tdom'; render(); }
     }
 
     function samplePanel(run, doc) {
@@ -1008,7 +1071,7 @@ export function makeTermUI(d) {
       };
       const nDone = items.filter((x) => s.marks[x.id]).length;
       return h('div',
-        h('div.tw-head', h('div', h('h1', 'Выборочная проверка: ' + doc), h('p.sub', `Сверьте с текстом документа ${items.length} случайных определений из ${all.length}: термин, текст, номер пункта. Одна ошибка — и массовое принятие по документу закрывается.`)),
+        h('div.tw-head', h('div', h('h1', 'Ручная сверка выборки: ' + doc), h('p.sub', `Текста документа в приложении нет, поэтому машина сверить не может. Откройте документ и проверьте у ${items.length} случайных определений из ${all.length} только одно: такой термин и такой текст действительно стоят в этом пункте. Смысл не оценивается. Если все ${items.length} верны — остальные подтверждаются разом. Проще — привяжите файл текста на шаге «Документы», и сверку сделает машина.`)),
           h('button.btn', { onclick: () => { p.sample = null; render(); } }, '← к запуску')),
         h('p', `Проверено ${nDone} из ${items.length}.`, s.failed ? h('span.tw-warnx', ' Найдена ошибка.') : s.done ? h('span.pill.ok', ' Выборка пройдена') : null),
         ...items.map((it) => h('div.tw-prow', { class: s.marks[it.id] === 'err' ? 'bad' : s.marks[it.id] === 'ok' ? 'done' : '' },

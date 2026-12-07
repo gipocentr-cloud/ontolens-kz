@@ -1,12 +1,13 @@
 /**
  * Экраны 3.2.0 (ТЗ 3.2): путь из шести шагов, «Сводка», «Документы», «Реестр» с карточкой и решением,
- * «Предложения» с выборочной проверкой, «Домены», «Проверка», «Итог»; отмена и «вернуть как было»;
+ * «Предложения» с машинной сверкой цитат (3.2.2), «Домены», «Проверка», «Итог»; отмена и «вернуть как было»;
  * клавиатура; доступность (axe); скорость на расчётном объёме.
  */
 import pw from '/home/claude/.npm-global/lib/node_modules/playwright/index.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join } from 'node:path';
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { zipSync, strToU8 } from 'fflate';
 import { bigCorpus } from './fixtures/term-synth.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -72,14 +73,33 @@ await rankIn.fill('2'); await rankIn.press('Tab'); await page.waitForTimeout(600
 ok('ранг документа правится и пишется в журнал', /ранг/.test(await page.evaluate(() => JSON.stringify(JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('ontolens.term.')))).journal.map((r) => r.label)))));
 await page.keyboard.press('Control+z');
 
-// текст документа (3.2.1): DOCX вне хранилища — разбор в браузере
-{
+// текст документа (3.2.1): DOCX вне хранилища — разбор в браузере (реальный ТКН — если файл есть на машине)
+const TIMSO_DOCX = '/mnt/user-data/uploads/30051a5f-TKN_RK_TIMSO.docx';
+if (!existsSync(TIMSO_DOCX)) console.log('пропуск: нет', TIMSO_DOCX);
+else {
   const row = page.locator('.tw-docs tbody tr').filter({ has: page.locator('td:first-child b', { hasText: /^ТКН РК ТИМСО/ }) }).first();
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), row.locator('select[aria-label^="Файл текста"]').selectOption('__upload')]);
-  await chooser.setFiles('/mnt/user-data/uploads/30051a5f-TKN_RK_TIMSO.docx');
+  await chooser.setFiles(TIMSO_DOCX);
   await page.waitForFunction(() => /\d+ абз\./.test(document.querySelector('.tw-docs').innerText), null, { timeout: 15000 }).catch(() => {});
   ok('3.2.1: DOCX загружен и разобран в браузере', /\d{3,} абз\./.test(await row.innerText()), await row.innerText());
   await axe('Документы с текстом');
+}
+
+// 3.2.2: текст для «СТ РК ISO 19650-1» — синтетический DOCX под машинную сверку цитат
+{
+  const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const paras = ['9 Термины и определения'];
+  for (let i = 1; i <= 10; i++) paras.push(`9.${i} термин проверки ${i}: определение проверки номер ${i} для выборки.`);
+  paras.push('9.99 термин проверки 11: определение проверки номер 11 для выборки.'); // пункт не тот
+  paras.push('9.12 иной термин: определение проверки номер 12 для выборки.'); // термин не тот
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paras.map((x) => `<w:p><w:r><w:t>${esc(x)}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`;
+  const file = join(OUT, 'iso19650-synth.docx');
+  writeFileSync(file, zipSync({ '[Content_Types].xml': strToU8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>'), 'word/document.xml': strToU8(xml) }));
+  const row = page.locator('.tw-docs tbody tr').filter({ has: page.locator('td:first-child b', { hasText: /^СТ РК ISO 19650-1/ }) }).first();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), row.locator('select[aria-label^="Файл текста"]').selectOption('__upload')]);
+  await chooser.setFiles(file);
+  await page.waitForFunction(() => /13 абз\./.test(document.querySelector('.tw-docs').innerText), null, { timeout: 15000 }).catch(() => {});
+  ok('3.2.2: синтетический текст СТ РК ISO 19650-1 загружен', /13 абз\./.test(await row.innerText()), await row.innerText());
 }
 
 // ================================================================ реестр
@@ -117,7 +137,7 @@ await page.screenshot({ path: join(OUT, '91-term-registry.png') });
 await page.locator('.tw-filters input[type=search]').fill('информационная модель');
 await page.waitForTimeout(400);
 await page.locator('.tw-cardtabs button', { hasText: 'Употребление' }).click();
-ok('3.2.1: «Употребление» — термин найден в тексте с фрагментами', /«информационная модель» — [1-9]\d*/.test(await page.locator('.tw-usage').innerText()) && /ТКН РК ТИМСО/.test(await page.locator('.tw-usage').innerText()));
+if (existsSync(TIMSO_DOCX)) ok('3.2.1: «Употребление» — термин найден в тексте с фрагментами', /«информационная модель» — [1-9]\d*/.test(await page.locator('.tw-usage').innerText()) && /ТКН РК ТИМСО/.test(await page.locator('.tw-usage').innerText()));
 await axe('Карточка: употребление');
 await page.getByRole('button', { name: 'Сбросить' }).click();
 
@@ -158,7 +178,7 @@ await page.waitForSelector('.tw-dec.done');
 const props = {
   format: 'ontolens-proposals/1', run: { id: 'run-261201-1', task: 'извлечение и домены', model: 'claude-opus-5-5', started: '2026-12-01T10:00:00Z' },
   items: [
-    ...Array.from({ length: 12 }, (_, i) => ({ id: 'd' + i, kind: 'definition', doc: 'СТ РК ISO 19650-1', clause: '9.' + (i + 1), term_ru: 'термин проверки ' + (i + 1), def_ru: 'определение проверки номер ' + (i + 1) + ' для выборки', confidence: 'high' })),
+    ...Array.from({ length: 12 }, (_, i) => ({ id: 'd' + i, kind: 'definition', doc: 'СТ РК ISO 19650-1', clause: '9.' + (i + 1), term_ru: 'термин проверки ' + (i + 1), def_ru: 'определение проверки номер ' + (i + 1) + ' для выборки.', confidence: 'high' })),
     { id: 'm1', kind: 'domain', concept: 'информационная модель', domain: 'D13', confidence: 'high' },
     { id: 'm2', kind: 'domain', concept: 'среда общих данных', domain: 'D13', confidence: 'high' },
     { id: 'm3', kind: 'domain', concept: 'исполнительная съёмка', domain: 'D06', confidence: 'medium' },
@@ -173,15 +193,20 @@ await page.waitForSelector('.tw-pgroup');
 ok('предложения: запуск прочитан, есть «ждут»', /ждут 16/.test(await page.locator('.tw-run').first().innerText()), await page.locator('.tw-run').first().innerText());
 ok('не прошедшее проверку — отдельно, с причиной', /Не прошли проверку — 1/.test(await page.locator('.tw-runview').innerText()) && /Нет домена «D77»/.test(await page.locator('.tw-runview').innerText()));
 const defGroup = page.locator('.tw-pgroup', { hasText: 'Определение из документа' });
-ok('массовое принятие определений закрыто до выборочной проверки', await defGroup.getByRole('button', { name: /Принять все прошедшие проверку/ }).count() === 0 && await defGroup.getByRole('button', { name: /Проверить выборку \(10\)/ }).count() === 1);
+{
+  const txt = await page.locator('.tw-runview').innerText();
+  ok('3.2.2: пояснение этапа — перенос, не оценка', /перенос определений из документов в корпус, не их оценка/.test(txt));
+  ok('3.2.2: ручной выборки нет, когда есть текст документа', await defGroup.getByRole('button', { name: /выборк/i }).count() === 0);
+  ok('3.2.2: сверено машиной 10, на взгляд 2', /Сверено машиной: 10\. Ваш взгляд нужен: 2\./.test(txt), txt.slice(0, 600));
+  ok('3.2.2: причина у несверенных видна', /номер пункта не совпал \(перед термином — п\. 9\.99\)/.test(txt) && /термин не стоит перед текстом определения/.test(txt));
+  ok('3.2.2: общая кнопка «Подтвердить все сверенные цитаты (10)»', await page.getByRole('button', { name: /Подтвердить все сверенные цитаты \(10\) и перейти к доменам/ }).count() === 1);
+  ok('3.2.2: действия — про цитату, не про оценку', await page.locator('.tw-prow', { hasText: 'термин проверки 11' }).getByRole('button', { name: 'Цитата верна' }).count() === 1);
+}
 await axe('Предложения');
-await defGroup.getByRole('button', { name: /Проверить выборку/ }).click();
-await page.waitForSelector('.tw-head h1:has-text("Выборочная проверка")');
-const n = await page.getByRole('button', { name: 'Верно' }).count();
-for (let i = 0; i < n; i++) await page.getByRole('button', { name: 'Верно' }).nth(i).click();
-ok('выборка пройдена', /Выборка пройдена/.test(await page.locator('.tw-runview').innerText()));
-await page.getByRole('button', { name: 'Готово — к принятию' }).click();
-await page.locator('.tw-pgroup', { hasText: 'Определение из документа' }).getByRole('button', { name: /Принять все прошедшие проверку \(12\)/ }).click();
+await defGroup.getByRole('button', { name: /Подтвердить сверенные цитаты \(10\)/ }).click();
+await page.waitForTimeout(800);
+ok('3.2.2: в журнале — подтверждение машинной сверкой с протоколом', await page.evaluate(() => { const j = JSON.parse(localStorage.getItem(Object.keys(localStorage).find((k) => k.startsWith('ontolens.term.')))); return j.journal.some((r) => /машинной сверкой: 10 .*на ручной разбор: 2/.test(r.label)) && Object.values(j.state.samples).some((x) => x.machine && x.ok === 10 && x.manual === 2); }));
+for (const term of ['термин проверки 11', 'термин проверки 12']) await page.locator('.tw-prow', { hasText: term }).first().getByRole('button', { name: 'Цитата верна' }).click();
 ok('12 определений приняты в корпус', /35 определений/.test(await page.locator('.tw-step', { hasText: 'Термины' }).innerText()), await page.locator('.tw-step', { hasText: 'Термины' }).innerText());
 await page.locator('.tw-pgroup', { hasText: 'уверенность высокая' }).getByRole('button', { name: /Принять все \(2\)/ }).click();
 ok('домены «высокой» уверенности приняты разом', /ждут 2/.test(await page.locator('.tw-run').first().innerText()), await page.locator('.tw-run').first().innerText());
