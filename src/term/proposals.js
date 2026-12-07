@@ -9,6 +9,7 @@ import { termKey, foldText } from '../corpus/normalize.js';
 import { idPart, defaultRank, normStatus } from '../corpus/glossary.js';
 import { findConcept, findDoc } from './build.js';
 import { PROBLEM_TITLES } from './problems.js';
+import { normQuote } from './verify.js';
 
 export const KIND_RU = {
   document: 'Реквизиты документа', docfile: 'Текст документа (файл)', definition: 'Определение из документа', domain: 'Домен понятия', scheme: 'Схема доменов',
@@ -76,7 +77,8 @@ export function checkItem(it, ctx) {
       if (!def) err.push('Пустое определение.');
       if (term && def && foldText(term) === foldText(def)) err.push('Определение совпадает с термином.');
       if (it.quote && !has(def, it.quote)) err.push('Цитаты нет в тексте определения.');
-      if (doc && ctx.docText && ctx.docText.get(doc.id) && def && !has(ctx.docText.get(doc.id), def)) err.push(`Текста определения нет в тексте документа ${doc.code}.`);
+      // docText — текст, уже приведённый sourceText() (verify.js): без разметки MD и служебных комментариев конвертера
+      if (doc && ctx.docText && ctx.docText.get(doc.id) && def && !ctx.docText.get(doc.id).includes(normQuote(def))) err.push(`Текста определения нет в тексте документа ${doc.code}.`);
       if (doc && term) {
         // уже в корпусе: тот же документ и термин (любой пункт) или тот же текст определения
         const fd = foldText(def);
@@ -253,7 +255,10 @@ export function schemeReplaceEdits(st, items, mapping = {}) {
   return edits;
 }
 
-/** Выборка для проверки извлечённых определений: 10 или 5 % — что больше (детерминированно по запуску). */
+/**
+ * Выборка для ручной проверки извлечённых определений: 10 или 5 % — что больше (детерминированно по запуску).
+ * С 3.2.2 — только для документов без текста: где текст есть, сверку делает verifyDefinition (verify.js).
+ */
 export function sampleIds(ids, seed) {
   const n = Math.min(ids.length, Math.max(10, Math.ceil(ids.length * 0.05)));
   let x = 0;

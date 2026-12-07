@@ -620,6 +620,9 @@ details.note ul{margin:6px 0 0;padding-left:18px}
 .tw-pgroup{display:flex;flex-direction:column;gap:6px}
 .tw-pgroup.bad .tw-pghead h3{color:#7A2620}
 .tw-pgroup summary{cursor:pointer;font-weight:700;font-size:13.5px}
+.tw-stage{margin:0;padding:8px 12px;border-left:3px solid #2F5D8A;background:#EEF3F8;font-size:13px;line-height:1.45}
+.tw-autoall{align-items:center;gap:12px}
+.tw-auto summary{font-weight:400;color:#4A4A4A}
 .tw-pghead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;position:sticky;top:-16px;background:var(--paper);padding:6px 0;z-index:1}
 .tw-pghead h3{margin:0;font-size:14px}
 .tw-prow{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;background:var(--white);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px}

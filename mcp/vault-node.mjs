@@ -12,6 +12,7 @@ import { findProblems } from '../src/term/problems.js';
 import { docxToParagraphs } from '../src/term/extract.js';
 import { textIndex } from '../src/term/usage.js';
 import { parseRunFile, signature, checkItem } from '../src/term/proposals.js';
+import { sourceText } from '../src/term/verify.js';
 
 export const SOURCE_DIR = 'Источник';
 export const WORK_DIR = 'work';
@@ -203,11 +204,11 @@ export async function textIndexOf(root, L, docId) {
   return ix;
 }
 
-/** Все тексты документов, которым разрешено уходить в модель (для проверки цитат). */
+/** Все тексты документов, которым разрешено уходить в модель (для проверки цитат), в нормализации verify.js. */
 export async function docTextMap(root, L) {
   const m = new Map();
   for (const d of L.corpus.documents) {
-    try { const lines = await documentLines(root, L, d.id); if (lines) m.set(d.id, lines.join(' ')); } catch (e) { /* нет текста */ }
+    try { const lines = await documentLines(root, L, d.id); if (lines) m.set(d.id, sourceText(lines)); } catch (e) { /* нет текста */ }
   }
   return m;
 }
